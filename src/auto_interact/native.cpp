@@ -2,6 +2,7 @@
 // No native object/player pointer survives a synchronous scan or observer call.
 #include "native.hpp"
 #include "native_contract.hpp"
+#include "loader141_contract.hpp"
 #include <Windows.h>
 #include "../../third_party/RuffnecKkObjectContract/native_object_interact_contract.hpp"
 #include <cstring>
@@ -71,7 +72,12 @@ auto Native::PlayerCanInteract(void* player) noexcept -> bool {
     return inventory && !b_.cursor(inventory);
 }
 auto Native::Quantity(void* self, void* item) noexcept -> std::int32_t {
-    return static_cast<Native*>(self)->stats_.GetUnitStat(item, 70, 0);
+    auto* native = static_cast<Native*>(self);
+    if (native->statService_) {
+        std::int32_t value{};
+        return Reimagined::SdkStats::Read(native->statService_, native->context_, item, 70, value) ? value : 0;
+    }
+    return native->stats_.GetUnitStat(item, 70, 0);
 }
 auto Native::HasKeys(void* player) noexcept -> bool {
     // The native chest opener exempts Assassin class 6. Every other player
@@ -254,12 +260,27 @@ void Native::Stop() noexcept {
     { std::lock_guard lock(mutex_); state_ = {0, UINT32_MAX, 0, state_.epoch + 1}; }
     // Leave the trampoline intact while the SDK restores the context-owned hook.
 }
-auto Native::Admit(const D2RL::PluginContext* context, const Config& config) noexcept -> bool {
+auto Native::Admit(const D2RL::PluginContext* context, const Config& config, bool externalActions) noexcept -> bool {
     Stop(); context_ = context; config_ = config; base_ = context ? context->exeBase : 0;
-    stats_.Reset();
+    stats_.Reset(); statService_ = nullptr; externalActions_ = externalActions;
     if (!base_ || !context_) return false;
     LoadCatalogs();
     for (const auto& witness : C::Witnesses) {
+        // The SDK command bridge replaces this retired packet path. The
+        // directly used reach/shape helpers remain separately fingerprinted.
+        if (externalActions_ && witness.rva == C::ObjectPacketReachRva) continue;
+        if (externalActions_ && witness.rva == C::Operation4Rva) {
+            const auto module = GetModuleHandleW(L"D2RCore.dll");
+            const auto consumer = module ? reinterpret_cast<std::uintptr_t>(GetProcAddress(module, "ConsumeCarriedObjectKey")) : 0;
+            if (!Loader141::Validate(base_, consumer, [](std::uintptr_t address, std::span<std::uint8_t> bytes) noexcept {
+                    SIZE_T copied{};
+                    return ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(address), bytes.data(), bytes.size(), &copied)
+                        && copied == bytes.size();
+                })) {
+                context_->LogError("Auto Interact: 1.4.1 chest/key-consumption contract mismatch; opening inactive."); return false;
+            }
+            continue;
+        }
         if (!config.lockedChests && (witness.rva == C::ItemTypeRva || witness.rva == C::ItemPageRva
             || witness.rva == C::FirstInventoryItemRva || witness.rva == C::NextInventoryItemRva)) continue;
         if (!context_->CheckExpectedBytes(witness.rva, witness.bytes.data(), static_cast<std::uint32_t>(witness.bytes.size()))) {
@@ -281,7 +302,7 @@ auto Native::Admit(const D2RL::PluginContext* context, const Config& config) noe
     if (contract == ObjectContract::ObjectInteractContract::Unsupported) {
         context_->LogError("Auto Interact: object lock/trap accessor contract unsupported; no observer installed."); return false;
     }
-    if (config.lockedChests && !stats_.BindCurrentProcess(base_, RuffnecKk::NativeStatCompat::ToMask(RuffnecKk::NativeStatCompat::Helper::GetUnitStat))) {
+    if (config.lockedChests && !PrepareKeyReader()) {
         context_->LogError("Auto Interact: key quantity reader unsupported; no observer installed."); return false;
     }
     b_.room = At<NativeBindings::Unit>(base_, C::GetUnitRoomRva);
@@ -300,13 +321,18 @@ auto Native::Admit(const D2RL::PluginContext* context, const Config& config) noe
     b_.quantity = config.lockedChests ? Quantity : nullptr;
     return true;
 }
+auto Native::PrepareKeyReader() noexcept -> bool {
+    statService_ = Reimagined::SdkStats::Query(context_);
+    return statService_ || stats_.BindCurrentProcess(base_, RuffnecKk::NativeStatCompat::ToMask(RuffnecKk::NativeStatCompat::Helper::GetUnitStat));
+}
+
 auto Native::PrepareSettings(const Config& config) noexcept -> bool {
     if (config.lockedChests && !b_.quantity) {
         for (const auto& w : C::Witnesses) if (w.rva == C::ItemTypeRva || w.rva == C::ItemPageRva
             || w.rva == C::FirstInventoryItemRva || w.rva == C::NextInventoryItemRva) {
             if (!context_->CheckExpectedBytes(w.rva, w.bytes.data(), static_cast<std::uint32_t>(w.bytes.size()))) return false;
         }
-        if (!stats_.BindCurrentProcess(base_, RuffnecKk::NativeStatCompat::ToMask(RuffnecKk::NativeStatCompat::Helper::GetUnitStat))) return false;
+        if (!PrepareKeyReader()) return false;
         b_.quantity = Quantity;
     }
     return true;
@@ -314,7 +340,12 @@ auto Native::PrepareSettings(const Config& config) noexcept -> bool {
 
 auto Native::Activate() noexcept -> bool {
     if (!context_ || config_.validateOnly || !config_.enabled) return false;
-    Observer.store(this); active_.store(true);
+    active_.store(true);
+    if (externalActions_) {
+        context_->LogInfo("Auto Interact: using Pickit's validated SDK command actor source.");
+        return true;
+    }
+    Observer.store(this);
     if (!context_->InstallInlineHook(D2RL::MakeInlineHook(C::PlayerActionRva,
             C::PlayerActionBytes.data(), static_cast<std::uint32_t>(C::PlayerActionBytes.size()),
             reinterpret_cast<void*>(&ObserveAction), reinterpret_cast<void**>(&OriginalAction))) || !OriginalAction) {

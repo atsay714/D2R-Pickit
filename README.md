@@ -8,7 +8,7 @@ DLL filename and config filename remain unchanged for existing installations.
 The standalone Teleport Auto Pickup plugin remains supported and available.
 
 **Author and maintainer:** [atsay714](https://github.com/atsay714)  
-**Version:** 0.13.0 · **License:** MIT · **Runtime:** D2RLoader / Windows x64
+**Version:** 0.13.1 (development) · **License:** MIT · **Runtime:** D2RLoader / Windows x64
 
 ## Installation
 
@@ -18,7 +18,9 @@ The native fingerprints originated on D2R 3.3.0 build 93847. The 0.13.0
 compatibility change was checked with D2R 3.4 build 95032 on D2RLoader
 1.3.1-beta and 1.4.1-beta. On 1.4.1, live checks cover walking pickup and
 post-cast callbacks; stationary post-cast item/gold pickup still needs an
-end-to-end check, and Auto Interact remains unsupported. ABI 3 and the required
+end-to-end check. The 0.13.1 development build also verifies automatic chest,
+urn, barrel and armor-rack operation on 1.4.1. Auto Interact still requires
+verified active source Class catalogs for shared-callback objects. ABI 3 and the required
 loader services must be available. All native compatibility checks still apply;
 see [qualification limits](inspection/issue-8.md).
 
@@ -97,7 +99,7 @@ and explains removing it and restarting. Item pickup continues to work.
 ## Configuration
 
 ```toml
-# D2R Pickit 0.13.0 (stable config/ID: auto-pickup-anything)
+# D2R Pickit 0.13.1 (stable config/ID: auto-pickup-anything)
 # Ctrl+P opens the optional item picker. Apply & Save updates pickup settings live.
 # Restart after manual file edits or changing validate_only. Master off retains your preferences.
 enabled = true
@@ -475,9 +477,10 @@ failure was not reproduced with the local 1.3.1 setup. The attached 1.4.1 failur
 was reproduced and addressed with SDK command wrappers. Live checks confirmed
 walking item pickup and post-cast callbacks on 1.4.1; stationary post-cast item
 and gold pickup still need an end-to-end check. The rebuilt DLL also passed
-1.3.1 startup with the copied Reimagined plugin setup. Auto Interact refuses a
-separate native change on 1.4.1. See the [investigation](inspection/issue-8.md)
-for test limits. Existing 1.3.1 installations do not require a loader upgrade.
+1.3.1 startup with the copied Reimagined plugin setup. The 0.13.1 development
+build addresses the separate Auto Interact failure; see its
+[analysis and live checks](inspection/auto-interact-141.md) and the original
+[investigation](inspection/issue-8.md) for test limits. Existing 1.3.1 installations do not require a loader upgrade.
 
 To disable, uncheck **Enable D2R Pickit** and Apply & Save, or set `enabled = false` in TOML and restart. To remove, close the game and
 move its DLL out of the active plugin folder. It creates no custom items or

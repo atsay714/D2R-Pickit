@@ -88,7 +88,7 @@ struct RuntimeMetrics {
 } Metrics;
 constexpr D2RL::PluginInfo Info{
     .infoSize = D2RL::PluginInfoSize, .apiVersion = D2RL_PLUGIN_API_VERSION,
-    .id = "auto-pickup-anything", .name = "D2R Pickit", .version = "0.13.0",
+    .id = "auto-pickup-anything", .name = "D2R Pickit", .version = "0.13.1",
     .author = "atsay714",
     .description = "Walking and post-cast pickup with live item selection and radius settings.",
     .flags = D2RL::PluginFlags::Shared | D2RL::PluginFlags::NativeHooks,
@@ -254,6 +254,7 @@ bool AcceptModernActor(void* game, void* player) noexcept {
     std::uint32_t id{}; return CaptureWalkingActor(game, player, id);
 }
 void OnModernAction(void* game, void* player, std::uint8_t opcode) noexcept {
+    AutoInteract::ObserveActor(game, player);
     if (Reimagined::ActionHooks::IsMovement(opcode)) {
         Metrics.actions.fetch_add(1, std::memory_order_relaxed);
         Scan(player); ScheduleWalkingFollowUp(game, player);
@@ -306,7 +307,7 @@ auto Status(D2R::Game::Client*, const D2RL::ConsoleCommandContext* command, void
     if (!command || !command->plugin) return D2RL::ConsoleCommandResult::Failed;
     std::shared_lock lock(SettingsMutex);
     char message[768]{};
-    std::snprintf(message, sizeof(message), "D2R Pickit 0.13.0: enabled=%s; validation-only=%s; walking-range=%u; post-cast=%s; post-cast-range=%u; scans=%llu; attempts=%llu; picked=%llu; refused=%llu; external-scans=%llu; exceptions=%llu; retry-skips=%llu; walking-follow-up-scans=%llu; walking-queue-failures=%llu.",
+    std::snprintf(message, sizeof(message), "D2R Pickit 0.13.1: enabled=%s; validation-only=%s; walking-range=%u; post-cast=%s; post-cast-range=%u; scans=%llu; attempts=%llu; picked=%llu; refused=%llu; external-scans=%llu; exceptions=%llu; retry-skips=%llu; walking-follow-up-scans=%llu; walking-queue-failures=%llu.",
         Settings.enabled ? "true" : "false", Settings.validateOnly ? "true" : "false",
         Settings.walkingRange, StandaloneTeleport ? "standalone-owned" : Settings.teleportEnabled ? "built-in" : "off", Settings.teleportRange,
         static_cast<unsigned long long>(Metrics.scans.load()), static_cast<unsigned long long>(Metrics.attempts.load()),
@@ -359,15 +360,19 @@ D2RL_PLUGIN_EXPORT auto D2RLoaderLoadPlugin(const D2RL::PluginContext* context) 
             }
             EmbeddedTeleportReady = true;
         } else context->LogInfo("D2R Pickit: older Teleport DLL detected; legacy post-cast pickup remains active. Edit teleport-auto-pickup.toml and restart to change its settings. Optionally update Teleport to 0.3.5+ to manage them in Pickit.");
+        // Admit the shared room getter before the command bridge hooks it.
+        // Auto Interact acquires its actor from the same command callback.
+        if (ModernCommands.Ready() && !AutoInteract::Start(context, Settings.validateOnly, true))
+            context->LogWarn("D2R Pickit: built-in Auto Interact is inactive; item pickup remains available. See preceding diagnostic.");
         if (Settings.validateOnly) context->LogInfo("AutoPickupAnything: VALIDATION PASSED; diagnostic mode, no hooks installed.");
         else {
-            ResolveRuntime(); if (!PotionRouting::Activate() || !InstallMutations()) { Reimagined::EmbeddedTeleportPickup::Stop(); EmbeddedTeleportReady = false; StopRetryLifecycle(); PotionRouting::Stop(); return false; }
+            ResolveRuntime(); if (!PotionRouting::Activate() || !InstallMutations()) { AutoInteract::Stop(); Reimagined::EmbeddedTeleportPickup::Stop(); EmbeddedTeleportReady = false; StopRetryLifecycle(); PotionRouting::Stop(); return false; }
             { std::lock_guard lock(ScanApiMutex); ScanApiReady = true; }
-            context->LogInfo("D2R Pickit 0.13.0 active; normal stacking and placement, built-in post-cast or standalone delegation.");
+            context->LogInfo("D2R Pickit 0.13.1 active; normal stacking and placement, built-in post-cast or standalone delegation.");
         }
     }
     if (!context->RegisterConsoleCommand("auto-pickup", Status, "Show item selection pickup counters.")) context->LogWarn("AutoPickupAnything: status command unavailable.");
-    if (!AutoInteract::Start(context, Settings.validateOnly))
+    if (!ModernCommands.Ready() && !AutoInteract::Start(context, Settings.validateOnly))
         context->LogWarn("D2R Pickit: built-in Auto Interact is inactive; item pickup remains available. See preceding diagnostic.");
     try {
         if (!SettingsPanel.Start(context, SnapshotSettings, ApplyItemSelection, StandaloneTeleport, false, AutoInteract::SettingsApi()))

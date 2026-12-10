@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.13.1 — Unreleased
+
+- Restore built-in Auto Interact on D2RLoader 1.4.1. Reuse Pickit's validated
+  SDK command actor source and admit the room getter before its shared hook.
+- Replace the obsolete packet-handler witness with the retained reach/shape
+  checks, and verify the complete revised chest body, relay/export identity,
+  and carried-key consumer. Unknown changes still leave opening inactive.
+- Read carried-key quantity through the public Stat service when available,
+  retaining the older native adapter fallback and native key consumption.
+- Verify automatic chest, urn, normal-barrel and armor-rack completion in the
+  isolated 1.4.1 client. Preserve the existing 1.3.1 observer path.
+
 ## 0.13.0 — 2026-12-10
 
 - Add a D2RLoader 1.4.1 pickup path using SDK command wrappers and a

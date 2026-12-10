@@ -39,6 +39,12 @@ command-wrapper prefix and reuses the reviewed room/game lookup witnesses
 for command-scoped actor capture. Provenance and qualification limits are
 recorded in `inspection/issue-8.md`.
 
+`src/auto_interact/loader141_contract.hpp` is an authored admission contract
+from the published D2RLoader 1.4.1-beta binary and a read-only live comparison.
+It fingerprints the revised chest call path and complete carried-key consumer;
+the plugin does not call the private core export. Analysis, hashes and live
+test limits are in `inspection/auto-interact-141.md`.
+
 `src/picker_sdk.hpp` is an authored adapter for the append-only Widget ABI 1
 tail documented by official SDK 0.4.0, commit
 `03a5af9e0feb3f95f95e148e330e01f6635950df`, `include/D2RLPlugin/widgets.h`.

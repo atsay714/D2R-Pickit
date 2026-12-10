@@ -21,6 +21,14 @@ int inventory, room;
 bool cursor{}, badRow{}, loop{}, failRead{}, socketed{}, hasKey{}, invalidCount{};
 unsigned requests{};
 unsigned reachCalls{}, collisionCalls{};
+bool sdkFails{};
+std::int32_t sdkQuantity{1};
+std::uint32_t __cdecl SdkQuantity(const D2RL::PluginContext*, void* item, std::uint32_t stat, std::uint32_t layer,
+        std::uint32_t kind, std::int32_t* value) noexcept {
+    CHECK(item == &key && stat == 70 && layer == 0 && kind == 1);
+    *value = sdkQuantity; return sdkFails ? 3U : 0U;
+}
+Reimagined::SdkStats::Service sdkStats{sizeof(Reimagined::SdkStats::Service), 1, nullptr, nullptr, SdkQuantity};
 auto __fastcall Type(void* p) -> std::uint32_t { return static_cast<Unit*>(p)->type; }
 auto __fastcall Id(void* p) -> std::uint32_t { return static_cast<Unit*>(p)->id; }
 auto __fastcall Mode(void* p) -> std::uint32_t { return static_cast<Unit*>(p)->mode; }
@@ -94,10 +102,22 @@ struct NativeTestAccess {
         native.context_ = &context; native.LoadCatalogs(); native.context_ = nullptr;
     }
     static void ClearCatalog(Native& native) { native.catalogs_ = {}; }
+    static bool ActivateExternal(Native& native) {
+        D2RL::PluginApi api{};
+        api.installInlineHook = [](const D2RL::PluginContext*, const D2RL::InlineHookRegistration*) noexcept { CHECK(false); return false; };
+        D2RL::PluginContext context{}; context.api = &api;
+        native.context_ = &context; native.externalActions_ = true; native.active_.store(false);
+        const auto result = native.Activate(); native.context_ = nullptr; return result;
+    }
+    static void Sdk(Native& native, bool enabled) {
+        native.statService_ = enabled ? &sdkStats : nullptr;
+        native.b_.quantity = enabled ? Native::Quantity : ::Quantity;
+    }
 };
 }
 int main() {
     Reset(); Native native; NativeTestAccess::Setup(native);
+    CHECK(NativeTestAccess::ActivateExternal(native)); // no legacy action hook in modern mode
     native.Session(Event());
     std::array<Object, 8> out; std::size_t count{};
     CHECK(native.Snapshot(7, out, count) && count == 0); // needs witnessed server actor
@@ -185,6 +205,13 @@ int main() {
     hasKey = true; key.quantity = 0; CHECK(!native.Request({7, 10, 111}, locked));
     key.quantity = 1; socketed = true; CHECK(!native.Request({7, 10, 111}, locked)); socketed = false;
     CHECK(native.Request({7, 10, 111}, locked)); CHECK(key.quantity == 1); // adapter never consumes the key
+    object.mode = 0;
+    NativeTestAccess::Sdk(native, true);
+    sdkQuantity = 0; CHECK(!native.Request({7, 10, 111}, locked));
+    sdkQuantity = -1; CHECK(!native.Request({7, 10, 111}, locked));
+    sdkQuantity = 1; sdkFails = true; CHECK(!native.Request({7, 10, 111}, locked));
+    sdkFails = false; CHECK(native.Request({7, 10, 111}, locked));
+    NativeTestAccess::Sdk(native, false);
     object.mode = 0; hasKey = false; player.klass = 6;
     CHECK(native.Request({7, 10, 111}, locked)); // native Assassin exemption
     object.mode = 0; objectData.interact = 0;

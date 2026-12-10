@@ -3,6 +3,7 @@
 #include "object_catalog.hpp"
 #include <RuffnecKk/native_stat_compat.hpp>
 #include <atomic>
+#include "../sdk_stat_reader.hpp"
 
 namespace AutoInteract {
 struct NativeBindings {
@@ -28,7 +29,7 @@ using PlayerActionFn = std::int32_t(__fastcall*)(void*, void*, void*, std::uint3
 
 class Native {
 public:
-    auto Admit(const D2RL::PluginContext*, const Config&) noexcept -> bool;
+    auto Admit(const D2RL::PluginContext*, const Config&, bool externalActions = false) noexcept -> bool;
     auto Activate() noexcept -> bool;
     auto PrepareSettings(const Config&) noexcept -> bool; // Caller holds the runtime's scan lock.
     void ApplySettings(const Config& config) noexcept { config_ = config; } // Same scan lock.
@@ -52,6 +53,7 @@ private:
     void LoadCatalogs() noexcept;
     auto ObjectKey(const std::uint8_t*, std::uint32_t, std::uint8_t, std::uint32_t) noexcept -> std::string_view;
     static auto Quantity(void*, void*) noexcept -> std::int32_t;
+    auto PrepareKeyReader() noexcept -> bool;
     NativeBindings b_{};
     Config config_;
     std::array<ObjectCatalog, 2> catalogs_;
@@ -63,5 +65,7 @@ private:
     std::mutex mutex_;
     SessionState state_;
     RuffnecKk::NativeStatCompat::Adapter stats_;
+    const Reimagined::SdkStats::Service* statService_{};
+    bool externalActions_{};
 };
 }
