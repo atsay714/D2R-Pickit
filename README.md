@@ -8,16 +8,19 @@ DLL filename and config filename remain unchanged for existing installations.
 The standalone Teleport Auto Pickup plugin remains supported and available.
 
 **Author and maintainer:** [atsay714](https://github.com/atsay714)  
-**Version:** 0.12.1 · **License:** MIT · **Runtime:** D2RLoader / Windows x64
+**Version:** 0.13.0 · **License:** MIT · **Runtime:** D2RLoader / Windows x64
 
 ## Installation
 
 Requires D2RLoader and a compatible Windows x64 D2R runtime. Download the
 matching ZIP from the project's releases or build it using [BUILDING.md](BUILDING.md).
-The native fingerprints currently target D2R 3.3.0 build 93847. Other builds
-must pass the plugin's automatic compatibility checks; ABI 3 and the required
-loader services must be available. The development environment uses
-D2RLoader 1.3.1-beta.
+The native fingerprints originated on D2R 3.3.0 build 93847. The 0.13.0
+compatibility change was checked with D2R 3.4 build 95032 on D2RLoader
+1.3.1-beta and 1.4.1-beta. On 1.4.1, live checks cover walking pickup and
+post-cast callbacks; stationary post-cast item/gold pickup still needs an
+end-to-end check, and Auto Interact remains unsupported. ABI 3 and the required
+loader services must be available. All native compatibility checks still apply;
+see [qualification limits](inspection/issue-8.md).
 
 1. Close D2R and D2RLoader.
 2. Extract **one** package into your D2R installation directory:
@@ -94,7 +97,7 @@ and explains removing it and restarting. Item pickup continues to work.
 ## Configuration
 
 ```toml
-# D2R Pickit 0.12.1 (stable config/ID: auto-pickup-anything)
+# D2R Pickit 0.13.0 (stable config/ID: auto-pickup-anything)
 # Ctrl+P opens the optional item picker. Apply & Save updates pickup settings live.
 # Restart after manual file edits or changing validate_only. Master off retains your preferences.
 enabled = true
@@ -466,6 +469,15 @@ The plugin's status command and log report activation and compatibility checks.
 `validate_only = true` checks compatibility without installing hooks; normal
 play uses the shipped default `false`. An unknown or conflicting native
 modification refuses activation rather than guessing addresses.
+
+Issue #8 contains separate 1.3.1 and 1.4.1 reports. The original `0x48FE80`
+failure was not reproduced with the local 1.3.1 setup. The attached 1.4.1 failure
+was reproduced and addressed with SDK command wrappers. Live checks confirmed
+walking item pickup and post-cast callbacks on 1.4.1; stationary post-cast item
+and gold pickup still need an end-to-end check. The rebuilt DLL also passed
+1.3.1 startup with the copied Reimagined plugin setup. Auto Interact refuses a
+separate native change on 1.4.1. See the [investigation](inspection/issue-8.md)
+for test limits. Existing 1.3.1 installations do not require a loader upgrade.
 
 To disable, uncheck **Enable D2R Pickit** and Apply & Save, or set `enabled = false` in TOML and restart. To remove, close the game and
 move its DLL out of the active plugin folder. It creates no custom items or

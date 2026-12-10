@@ -1,5 +1,11 @@
 Automatically pick up the loot you want, open nearby containers, and keep your potions in the right belt columns.
 
+**New in 0.13.0: D2RLoader 1.4.1 pickup compatibility**
+
+Adds a pickup path for D2RLoader **1.4.1-beta**, while keeping **1.3.1-beta** support. Existing settings and pickup rules carry over; you do not need to upgrade a working 1.3.1 installation.
+
+Live checks on 1.4.1 confirmed walking item pickup and cast-triggered follow-up scans. Stationary post-cast item and gold pickup still need an end-to-end check. **Auto Interact remains unsupported on 1.4.1** and stays inactive when its compatibility checks fail. The original issue #8 report at `0x48FE80` on 1.3.1 has not been reproduced; this release does not claim to resolve it.
+
 **Pickit**
 
 [![Pickit demonstration](https://s15.gifyu.com/images/bWxG9.gif)](https://gifyu.com/image/bWxG9)
@@ -84,4 +90,4 @@ Custom potion routing is off by default until you enable it. To enable Auto Inte
 
 Auto Interact is included in Pickit; no separate Auto Interact plugin is needed. Pickup supports vanilla and Reimagined. Auto Interact is currently verified on Reimagined.
 
-Requires D2RLoader and a compatible Windows x64 D2R runtime; native checks target D2R 3.3.0 build 93847. TCP/IP automatic opening is unsupported.
+Requires D2RLoader and a compatible Windows x64 D2R runtime. The 0.13.0 compatibility change was checked with D2R 3.4 build 95032 under D2RLoader 1.3.1-beta and 1.4.1-beta. Native checks still reject unknown changes. Auto Interact is verified on the 1.3.1 Reimagined setup and remains unsupported on 1.4.1. TCP/IP automatic opening is unsupported; this release does not establish multiplayer or optional-plugin compatibility on 1.4.1.

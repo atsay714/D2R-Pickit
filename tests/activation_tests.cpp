@@ -189,7 +189,7 @@ int main(int argc, char** argv) {
         CHECK(!D2RLoaderLoadPlugin(context) && LoaderFixture::Patches == 0);
         D2RLoaderUnloadPlugin();
     }
-    for(const auto rva:{std::uint64_t{0x3862D0},std::uint64_t{0x38B070},std::uint64_t{0x38B108},std::uint64_t{0x38643D},std::uint64_t{0x3864A7},std::uint64_t{0x34A360},std::uint64_t{0x349720}}) {
+    for(const auto rva:{std::uint64_t{0x3862D0},std::uint64_t{0x38B070},std::uint64_t{0x38B108},std::uint64_t{0x38643D},std::uint64_t{0x3864A7},std::uint64_t{0x34A360},std::uint64_t{0x349720},std::uint64_t{0x48FE80}}) {
         context=Setup(text,true);rejectedPotionWitness=rva;
         LoaderFixture::Api.checkExpectedBytes=CheckPotionWitness;
         CHECK(!D2RLoaderLoadPlugin(context));

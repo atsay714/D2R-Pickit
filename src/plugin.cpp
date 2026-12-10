@@ -6,6 +6,7 @@
 #include "compatibility.hpp"
 #include "pickup_bridge.hpp"
 #include "action_hooks.hpp"
+#include "command_hooks.hpp"
 #include "item_retry.hpp"
 #include "picker_ui.hpp"
 #include "auto_interact/service.hpp"
@@ -29,6 +30,9 @@ const D2RL::PluginContext* Context{};
 std::uint8_t* Base{};
 Config Settings{};
 bool StandaloneTeleport{}, EmbeddedTeleportReady{};
+Reimagined::CommandHooks::Bridge ModernCommands;
+bool AcceptModernActor(void*, void*) noexcept;
+void OnModernAction(void*, void*, std::uint8_t) noexcept;
 std::shared_mutex SettingsMutex;
 Picker::Interface SettingsPanel;
 void CancelWalkingFollowUps() noexcept;
@@ -56,6 +60,7 @@ void ApplyItemSelection(Config config) {
     if (EmbeddedTeleportReady) Reimagined::EmbeddedTeleportPickup::Apply(PostCastConfig(SnapshotSettings()));
 }
 std::array<TriggerFn, LastTriggerOpcode + 1> OriginalTriggers{};
+
 GetUnitRoomFn GetUnitRoom{};
 GetRoomNeighboursFn GetRoomNeighbours{};
 UnitFn GetRoomFirstUnit{}, GetNextUnit{};
@@ -83,7 +88,7 @@ struct RuntimeMetrics {
 } Metrics;
 constexpr D2RL::PluginInfo Info{
     .infoSize = D2RL::PluginInfoSize, .apiVersion = D2RL_PLUGIN_API_VERSION,
-    .id = "auto-pickup-anything", .name = "D2R Pickit", .version = "0.12.1",
+    .id = "auto-pickup-anything", .name = "D2R Pickit", .version = "0.13.0",
     .author = "atsay714",
     .description = "Walking and post-cast pickup with live item selection and radius settings.",
     .flags = D2RL::PluginFlags::Shared | D2RL::PluginFlags::NativeHooks,
@@ -245,10 +250,19 @@ auto __fastcall HookTrigger(void* game, void* player, void* packet, std::int32_t
     ScheduleWalkingFollowUp(game, player);
     return result;
 }
+bool AcceptModernActor(void* game, void* player) noexcept {
+    std::uint32_t id{}; return CaptureWalkingActor(game, player, id);
+}
+void OnModernAction(void* game, void* player, std::uint8_t opcode) noexcept {
+    if (Reimagined::ActionHooks::IsMovement(opcode)) {
+        Metrics.actions.fetch_add(1, std::memory_order_relaxed);
+        Scan(player); ScheduleWalkingFollowUp(game, player);
+    } else if (EmbeddedTeleportReady) Reimagined::EmbeddedTeleportPickup::OnAction(game, player);
+}
 #include "pickup_validation.inc"
 auto ValidateRuntime() noexcept -> bool {
     bool valid = true;
-    for (std::uint8_t opcode = FirstTriggerOpcode; opcode <= LastTriggerOpcode; ++opcode) {
+    for (std::uint8_t opcode = FirstTriggerOpcode; !ModernCommands.Ready() && opcode <= LastTriggerOpcode; ++opcode) {
         const auto expected = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(Base + TriggerHandlerRvas[opcode]));
         valid = Context->CheckExpectedBytes(ServerPacketTableRva + opcode * sizeof(std::uintptr_t), &expected, sizeof(expected)) && valid;
     }
@@ -278,6 +292,7 @@ void ResolveRuntime() noexcept {
     GetWalkingPlayer = At<GetWalkingPlayerFn>(Reimagined::EmbeddedTeleportPickup::GetServerUnitRva);
 }
 auto InstallMutations() noexcept -> bool {
+    if (ModernCommands.Ready()) return ModernCommands.Start();
     const auto replacement = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(&HookTrigger));
     for (std::uint8_t opcode = FirstTriggerOpcode; opcode <= LastTriggerOpcode; ++opcode) {
         const auto expected = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(Base + TriggerHandlerRvas[opcode]));
@@ -291,7 +306,7 @@ auto Status(D2R::Game::Client*, const D2RL::ConsoleCommandContext* command, void
     if (!command || !command->plugin) return D2RL::ConsoleCommandResult::Failed;
     std::shared_lock lock(SettingsMutex);
     char message[768]{};
-    std::snprintf(message, sizeof(message), "D2R Pickit 0.12.1: enabled=%s; validation-only=%s; walking-range=%u; post-cast=%s; post-cast-range=%u; scans=%llu; attempts=%llu; picked=%llu; refused=%llu; external-scans=%llu; exceptions=%llu; retry-skips=%llu; walking-follow-up-scans=%llu; walking-queue-failures=%llu.",
+    std::snprintf(message, sizeof(message), "D2R Pickit 0.13.0: enabled=%s; validation-only=%s; walking-range=%u; post-cast=%s; post-cast-range=%u; scans=%llu; attempts=%llu; picked=%llu; refused=%llu; external-scans=%llu; exceptions=%llu; retry-skips=%llu; walking-follow-up-scans=%llu; walking-queue-failures=%llu.",
         Settings.enabled ? "true" : "false", Settings.validateOnly ? "true" : "false",
         Settings.walkingRange, StandaloneTeleport ? "standalone-owned" : Settings.teleportEnabled ? "built-in" : "off", Settings.teleportRange,
         static_cast<unsigned long long>(Metrics.scans.load()), static_cast<unsigned long long>(Metrics.attempts.load()),
@@ -302,6 +317,7 @@ auto Status(D2R::Game::Client*, const D2RL::ConsoleCommandContext* command, void
     command->plugin->WriteConsoleMessage(message); return D2RL::ConsoleCommandResult::Handled;
 }
 void ResetRuntime() noexcept {
+    ModernCommands.Stop();
     SettingsPanel.Stop();
     PotionRouting::Stop();
     AutoInteract::Stop();
@@ -328,12 +344,16 @@ D2RL_PLUGIN_EXPORT auto D2RLoaderLoadPlugin(const D2RL::PluginContext* context) 
     Context = context; Base = reinterpret_cast<std::uint8_t*>(context->exeBase); ResetRuntime();
     if (!Base || !ReadConfiguration()) return false;
     StandaloneTeleport = StandaloneTeleportPresent(context);
+    (void)ModernCommands.Prepare(context, AcceptModernActor, OnModernAction);
+    if (ModernCommands.Ready() && StandaloneTeleport) {
+        context->LogError("D2R Pickit: legacy Teleport cannot own post-cast actions on this loader; remove it or use cooperative Teleport."); return false;
+    }
     {
         if (!ValidateRuntime()) { context->LogError("AutoPickupAnything: compatibility check failed; no hooks installed."); return false; }
         if (!PotionRouting::Prepare(context)) return false;
         if (!PrepareRetryLifecycle(!Settings.validateOnly)) { PotionRouting::Stop(); return false; }
         if (!StandaloneTeleport) {
-            if (!Reimagined::EmbeddedTeleportPickup::Start(context, PostCastConfig(Settings), ExternalRangeScan, !Reimagined::PickupCoexist::Inspect(context, L"d2rl-teleport-auto-pickup.dll", Reimagined::PickupCoexist::Role::YieldingTeleport).cooperative)) {
+            if (!Reimagined::EmbeddedTeleportPickup::Start(context, PostCastConfig(Settings), ExternalRangeScan, !Reimagined::PickupCoexist::Inspect(context, L"d2rl-teleport-auto-pickup.dll", Reimagined::PickupCoexist::Role::YieldingTeleport).cooperative, ModernCommands.Ready())) {
                 Reimagined::EmbeddedTeleportPickup::Stop(); StopRetryLifecycle(); PotionRouting::Stop();
                 context->LogError("D2R Pickit: built-in post-cast compatibility/services failed; no walking hooks installed."); return false;
             }
@@ -343,7 +363,7 @@ D2RL_PLUGIN_EXPORT auto D2RLoaderLoadPlugin(const D2RL::PluginContext* context) 
         else {
             ResolveRuntime(); if (!PotionRouting::Activate() || !InstallMutations()) { Reimagined::EmbeddedTeleportPickup::Stop(); EmbeddedTeleportReady = false; StopRetryLifecycle(); PotionRouting::Stop(); return false; }
             { std::lock_guard lock(ScanApiMutex); ScanApiReady = true; }
-            context->LogInfo("D2R Pickit 0.12.1 active; normal stacking and placement, built-in post-cast or standalone delegation.");
+            context->LogInfo("D2R Pickit 0.13.0 active; normal stacking and placement, built-in post-cast or standalone delegation.");
         }
     }
     if (!context->RegisterConsoleCommand("auto-pickup", Status, "Show item selection pickup counters.")) context->LogWarn("AutoPickupAnything: status command unavailable.");

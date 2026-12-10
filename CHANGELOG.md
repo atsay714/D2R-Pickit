@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.13.0 — 2026-12-10
+
+- Add a D2RLoader 1.4.1 pickup path using SDK command wrappers and a
+  fingerprinted, command-scoped actor observer. Preserve call-through results,
+  native-pointer checks for 1.3.1, and unknown-modification rejection. Verify
+  live walking pickup and post-cast callbacks in an isolated 1.4.1 client.
+- Use the public Stat service for post-cast gold on newer loaders, retaining the
+  active carry-cap multiplier and the older native adapter fallback.
+- Reproduce issue #8's attached 1.4.1 startup failure. The original 1.3.1
+  `0x48FE80` report remains unconfirmed; Auto Interact's separate 1.4.1 native
+  mismatch remains unsupported. See `inspection/issue-8.md`.
+
 ## 0.12.1 — 2026-11-18
 
 - Simplify portable-rule exports to write the fixed schema directly and disable

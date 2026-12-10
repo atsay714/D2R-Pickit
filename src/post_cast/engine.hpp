@@ -10,6 +10,8 @@
 #include "compatibility.hpp"
 #include "pickup_bridge.hpp"
 #include "action_hooks.hpp"
+
+#include "../sdk_stat_reader.hpp"
 #include <array>
 #include <atomic>
 #include <climits>
@@ -30,7 +32,9 @@ ItemScanFn ItemScan{};
 const D2RL::PluginContext* Context{};
 std::uint8_t* Base{};
 Config Settings{};
+bool ExternalActions{};
 std::array<TriggerFn, LastTriggerOpcode + 1> OriginalTriggers{};
+
 GetUnitRoomFn GetUnitRoom{};
 GetServerUnitFn GetServerUnit{};
 GetRoomNeighboursFn GetRoomNeighbours{};
@@ -45,6 +49,7 @@ using ReadGoldWalletFn = bool(*)(void*, GoldWallet&) noexcept;
 GoldLimitFn GetInventoryGoldLimit{};
 ReadGoldWalletFn ReadGoldWallet{};
 RuffnecKk::NativeStatCompat::Adapter NativeStats;
+const SdkStats::Service* StatService{};
 GoldRetryGuard GoldRetries;
 std::mutex GoldRetryMutex;
 const D2RL::ThreadServiceV1* Threads{};
@@ -73,6 +78,18 @@ void TraceProgress(const char* stage, std::uint64_t count) noexcept {
 auto ReadNativeGoldWallet(void* player, GoldWallet& wallet) noexcept -> bool {
     if (!GetInventoryGoldLimit || !NativeStats.IsBound(RuffnecKk::NativeStatCompat::Helper::GetUnitStat)) return false;
     wallet = {NativeStats.GetUnitStat(player, 14, 0), GetInventoryGoldLimit(player)};
+    return wallet.Valid();
+}
+auto ReadSdkGoldWallet(void* player, GoldWallet& wallet) noexcept -> bool {
+    std::int32_t gold{}, level{};
+    std::uint32_t multiplier{};
+    if (!SdkStats::Read(StatService, Context, player, 14, gold)
+        || !SdkStats::Read(StatService, Context, player, 12, level) || level < 0) return false;
+    __try { std::memcpy(&multiplier, reinterpret_cast<const void*>(reinterpret_cast<std::uintptr_t>(Base) + GetInventoryGoldLimitRva + 18), sizeof(multiplier)); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    // Reproduce the admitted cap routine's 32-bit multiply, with its active
+    // game/mod immediate, without calling its now-replaced private stat helper.
+    wallet = {gold, static_cast<std::uint32_t>(level) * multiplier};
     return wallet.Valid();
 }
 auto CheckGoldRetry(std::uint32_t player, GoldWallet wallet, std::uint64_t now) noexcept -> GoldRetryGuard::Decision {
@@ -161,13 +178,18 @@ void Scan(void* player, bool = false) noexcept {
 
 #include "scheduler.inc"
 
+void OnAction(void* game, void* player) noexcept {
+    std::lock_guard settingsLock(SettingsMutex);
+    TraceProgress("cast action received", Metrics.casts.fetch_add(1, std::memory_order_relaxed) + 1);
+    if (Settings.enabled && !Settings.validateOnly) ScheduleFollowUp(game, player);
+}
+
 auto __fastcall HookTrigger(void* game, void* player, void* packet, std::int32_t size) noexcept -> std::int64_t {
     std::lock_guard settingsLock(SettingsMutex);
     const auto opcode = packet && size > 0 ? *static_cast<const std::uint8_t*>(packet) : static_cast<std::uint8_t>(0);
     if (!ActionHooks::IsCast(opcode) || !OriginalTriggers[opcode]) return 1;
     const auto result = OriginalTriggers[opcode](game, player, packet, size);
-    TraceProgress("cast action received", Metrics.casts.fetch_add(1, std::memory_order_relaxed) + 1);
-    if (Settings.enabled && !Settings.validateOnly) ScheduleFollowUp(game, player);
+    OnAction(game, player);
     return result;
 }
 
@@ -185,6 +207,8 @@ auto ValidateGoldWalletReaders() noexcept -> bool {
         Context->LogError("TeleportPickup: gold-cap routine fingerprint mismatch; nothing was patched.");
         return false;
     }
+    StatService = SdkStats::Query(Context);
+    if (StatService) return true;
     // Also validates the reader called by the cap routine itself, including
     // D2RCore's known replacement. Unknown detours cannot be called safely.
     if (!NativeStats.BindCurrentProcess(reinterpret_cast<std::uintptr_t>(Base),
@@ -197,7 +221,7 @@ auto ValidateGoldWalletReaders() noexcept -> bool {
 
 auto ValidateRuntime() noexcept -> bool {
     bool valid = true;
-    for (std::uint8_t opcode = FirstTriggerOpcode; opcode <= LastTriggerOpcode; ++opcode) {
+    for (std::uint8_t opcode = FirstTriggerOpcode; !ExternalActions && opcode <= LastTriggerOpcode; ++opcode) {
         const auto expected = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(Base + TriggerHandlerRvas[opcode]));
         valid = Context->CheckExpectedBytes(ServerPacketTableRva + opcode * sizeof(std::uintptr_t), &expected, sizeof(expected)) && valid;
     }
@@ -221,14 +245,15 @@ void ResolveRuntime() noexcept {
     UnitType = At<UnitIntFn>(UnitTypeRva); UnitId = At<UnitIntFn>(UnitIdRva); UnitMode = At<UnitIntFn>(UnitModeRva);
     UnitDistance = At<UnitPairFn>(UnitDistanceRva); UnitCollision = At<CollisionFn>(UnitCollisionRva);
     Pickup = At<PickupFn>(PickupRva); GetItemCode = At<GetItemCodeFn>(GetItemCodeRva);
-    if (NativeStats.IsBound(RuffnecKk::NativeStatCompat::Helper::GetUnitStat)) {
+    if (StatService) ReadGoldWallet = ReadSdkGoldWallet;
+    else if (NativeStats.IsBound(RuffnecKk::NativeStatCompat::Helper::GetUnitStat)) {
         GetInventoryGoldLimit = At<GoldLimitFn>(GetInventoryGoldLimitRva);
         ReadGoldWallet = ReadNativeGoldWallet;
     }
 }
 auto InstallMutations() noexcept -> bool {
     const auto replacement = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(&HookTrigger));
-    for (std::uint8_t opcode = FirstTriggerOpcode; opcode <= LastTriggerOpcode; ++opcode) {
+    for (std::uint8_t opcode = FirstTriggerOpcode; !ExternalActions && opcode <= LastTriggerOpcode; ++opcode) {
         const auto expected = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(Base + TriggerHandlerRvas[opcode]));
         OriginalTriggers[opcode] = reinterpret_cast<TriggerFn>(static_cast<std::uintptr_t>(expected));
         if (!Context->PatchWriteU64(ServerPacketTableRva + opcode * sizeof(std::uintptr_t), &expected, sizeof(expected), replacement)) return false;
@@ -257,17 +282,17 @@ void ResetRuntime() noexcept {
     GetUnitRoom = nullptr; GetServerUnit = nullptr; GetRoomNeighbours = nullptr; GetRoomFirstUnit = nullptr; GetNextUnit = nullptr;
     UnitType = nullptr; UnitId = nullptr; UnitMode = nullptr; UnitDistance = nullptr;
     UnitCollision = nullptr; Pickup = nullptr; GetItemCode = nullptr;
-    ReadGoldWallet = nullptr; GetInventoryGoldLimit = nullptr;
+    ReadGoldWallet = nullptr; GetInventoryGoldLimit = nullptr; StatService = nullptr; ExternalActions = false;
     for (auto* n : {&Metrics.followUpScans, &Metrics.queueFailures, &Metrics.goldAttempts, &Metrics.goldPicked, &Metrics.bridgeScans,
             &Metrics.casts, &Metrics.actorRejected, &Metrics.windows, &Metrics.ticks, &Metrics.lookupMisses, &Metrics.goldScans,
             &Metrics.goldFullSkips, &Metrics.goldRetrySkips, &Metrics.goldWalletErrors}) n->store(0);
     DiagnosticMessages.store(0); Settings = {};
 }
 }
-auto Start(const D2RL::PluginContext* context, Config config, ItemScanFn scan, bool registerCommand = true) noexcept -> bool {
+auto Start(const D2RL::PluginContext* context, Config config, ItemScanFn scan, bool registerCommand = true, bool externalActions = false) noexcept -> bool {
     std::lock_guard lock(SettingsMutex);
     Context = context; Base = reinterpret_cast<std::uint8_t*>(context->exeBase); ResetRuntime();
-    Settings = config; ItemScan = scan;
+    Settings = config; ItemScan = scan; ExternalActions = externalActions;
     if (!Base || !ValidateRuntime() || !PrepareFollowUp(!Settings.validateOnly)) { StopFollowUps(); return false; }
     if (!Settings.validateOnly) {
         ResolveRuntime();

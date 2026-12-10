@@ -60,6 +60,16 @@ bool ReadStatWitness(void*, std::uintptr_t, std::byte* bytes, std::size_t size) 
     for (std::size_t i = 0; i < size; ++i) bytes[i] = std::byte{0xAA};
     return true;
 }
+std::int32_t SdkLevel{40};
+bool SdkReadFails{};
+std::uint32_t __cdecl ReadSdkStat(const D2RL::PluginContext*, void* player, std::uint32_t stat,
+    std::uint32_t layer, std::uint32_t kind, std::int32_t* out) noexcept {
+    CHECK(player == &Player && layer == 0 && kind == 1);
+    CHECK(stat == 12 || stat == 14);
+    if (SdkReadFails) return 3;
+    *out = stat == 12 ? SdkLevel : CarriedGold;
+    return 0;
+}
 bool __fastcall Pickup(void* player, std::uint32_t id, bool, std::uint32_t maxDistance, bool, bool) {
     CHECK(player == World.player && id == Gold.id);
     CHECK(maxDistance == Reimagined::EmbeddedTeleportPickup::Settings.pickupRange);
@@ -101,6 +111,20 @@ int main() {
     CHECK(ReadNativeGoldWallet(&Player, wallet) && wallet.carried == CarriedGold && wallet.limit == WalletLimit);
     CarriedGold = -1; CHECK(!ReadNativeGoldWallet(&Player, wallet));
     CarriedGold = 100;
+
+    // New loaders expose stats through ABI 1. Read both values through that
+    // service and retain the cap routine's actual mod multiplier.
+    Reimagined::SdkStats::Service sdkStats{32, 1, nullptr, nullptr, ReadSdkStat};
+    std::uint32_t multiplier = 10000;
+    Base = reinterpret_cast<std::uint8_t*>(reinterpret_cast<std::uintptr_t>(&multiplier) - GetInventoryGoldLimitRva - 18);
+    StatService = &sdkStats;
+    CHECK(ReadSdkGoldWallet(&Player, wallet) && wallet.carried == 100 && wallet.limit == 400000);
+    multiplier = 20000;
+    CHECK(ReadSdkGoldWallet(&Player, wallet) && wallet.limit == 800000);
+    CarriedGold = -1; CHECK(!ReadSdkGoldWallet(&Player, wallet)); CarriedGold = 100;
+    SdkLevel = -1; CHECK(!ReadSdkGoldWallet(&Player, wallet)); SdkLevel = 40;
+    SdkReadFails = true; CHECK(!ReadSdkGoldWallet(&Player, wallet)); SdkReadFails = false;
+    StatService = nullptr; CHECK(!ReadSdkGoldWallet(&Player, wallet)); Base = nullptr;
 
     std::uint32_t id{};
     // Regression: an active room is not the server game pointer. This was the

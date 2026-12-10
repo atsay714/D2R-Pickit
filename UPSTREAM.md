@@ -30,6 +30,15 @@ MIT notice and file hashes remain in third_party/PluginSDK. The small SDK
 CMake adapter came from the RuffnecKk suite. The SDK is included so this
 repository and its source ZIP build independently.
 
+`src/sdk_stat_reader.hpp` is a minimal authored adapter for the append-only
+Stat service ABI 1 prefix documented by official SDK 0.5.0 `stats.h`, commit
+`ae2e271b48219b345d03e5cd77f54345245f9ef7`. It checks service ID/version, size
+through `readUnitStat`, and function availability without updating the pinned
+ABI 3 SDK. `src/command_hooks.hpp` similarly adapts the Network service ABI 1
+command-wrapper prefix and reuses the reviewed room/game lookup witnesses
+for command-scoped actor capture. Provenance and qualification limits are
+recorded in `inspection/issue-8.md`.
+
 `src/picker_sdk.hpp` is an authored adapter for the append-only Widget ABI 1
 tail documented by official SDK 0.4.0, commit
 `03a5af9e0feb3f95f95e148e330e01f6635950df`, `include/D2RLPlugin/widgets.h`.

@@ -115,16 +115,18 @@ def main():
     for name in ('CMakeLists.txt', 'README.md', 'BUILDING.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
                  'UPSTREAM.md', 'CHANGELOG.md', 'RELEASING.md', 'plugin.json', 'build.cmd', 'package.py', '.gitignore', '.gitattributes'):
         source[name] = (ROOT / name).read_bytes()
-    for name in ('prepare.py', 'catalog.json', 'HUB_LISTING.md'):
+    for name in ('prepare.py', 'catalog.json', 'HUB_LISTING.md', 'HUB_DESCRIPTION.md'):
         if (ROOT / name).exists():
             source[name] = (ROOT / name).read_bytes()
     for folder in ('src', 'config', 'tests', 'third_party', 'tools', '.github'):
         for file in (ROOT / folder).rglob('*'):
             if file.is_file() and '__pycache__' not in file.parts:
                 source[file.relative_to(ROOT).as_posix()] = file.read_bytes()
-    for name in ('auto-interact-native-contract.json', 'auto-interact-native-research.md'):
+    for name in ('auto-interact-native-contract.json', 'auto-interact-native-research.md', 'issue-8.md'):
         file = ROOT / 'inspection' / name
         if file.exists(): source['inspection/' + name] = file.read_bytes()
+    for file in (ROOT / 'docs' / 'releases').glob('*.md'):
+        source[file.relative_to(ROOT).as_posix()] = file.read_bytes()
     path = args.output_dir / f'{plugin_id}-v{version}-source.zip'
     write_zip(path, source)
     outputs.append(path)

@@ -235,7 +235,16 @@ int main() {
     CHECK(binding.callback(ctx, &pressed, binding.userData) == D2RL::Input::ActionResult::Handled && queued.size() == 1);
     queued.clear(); // Model loader cancellation before opening the overlay.
     command.callback(nullptr, nullptr, command.userData); Drain();
-    const auto settings = FindWindowW(L"AutoPickupAnything.ItemPicker.v1", nullptr);
+    // A running game can have the same window class. Never send fixture
+    // commands to another process's real settings window.
+    HWND settings{};
+    EnumWindows([](HWND window, LPARAM output) -> BOOL {
+        DWORD process{}; GetWindowThreadProcessId(window, &process);
+        if (process != GetCurrentProcessId()) return TRUE;
+        wchar_t name[128]{}; GetClassNameW(window, name, 128);
+        if (std::wstring_view(name) != L"AutoPickupAnything.ItemPicker.v1") return TRUE;
+        *reinterpret_cast<HWND*>(output) = window; return FALSE;
+    }, reinterpret_cast<LPARAM>(&settings));
     CHECK(settings); FlushWindow(settings);
     const auto writesBeforeRace = writes, commitsBeforeRace = commits;
     command.callback(nullptr, nullptr, command.userData); // Delay this toggle on the loader UI queue.
