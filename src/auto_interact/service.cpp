@@ -86,7 +86,9 @@ void StopLocked() noexcept { Loaded = false; LiveSettings = false; StartupBlocke
 }
 auto SettingsApi() noexcept -> const S::Api* { return &SettingsApiTable; }
 void Stop() noexcept { std::lock_guard lock(SettingsMutex); StopLocked(); Context = nullptr; }
-auto Start(const D2RL::PluginContext* context, bool validationOnly) noexcept -> bool {
+void ObserveActor(void* game, void* player) noexcept { World.Observe(game, player); }
+
+auto Start(const D2RL::PluginContext* context, bool validationOnly, bool externalActions) noexcept -> bool {
     std::lock_guard lock(SettingsMutex);
     if (!D2RL::HasContext(context) || context->apiVersion < D2RL_PLUGIN_API_VERSION) return false;
     StopLocked(); Context = context;
@@ -118,7 +120,7 @@ auto Start(const D2RL::PluginContext* context, bool validationOnly) noexcept -> 
             legacyPresent |= std::filesystem::exists(std::filesystem::path(exe.data()).parent_path() / L"d2rloader/plugins/d2rl-auto-interact.dll");
         if (legacyPresent) { StartupBlocked = true; context->LogWarn("Pickit: remove the retired d2rl-auto-interact.dll and restart to enable built-in Auto Interact; item pickup remains active."); return false; }
         if (Settings.enabled || Settings.validateOnly) {
-            if (!World.Admit(context, Settings) || !Controller.Start(context, Settings, World.Port())) { StartupBlocked = true; Controller.Stop(); World.Stop(); return false; }
+            if (!World.Admit(context, Settings, externalActions) || !Controller.Start(context, Settings, World.Port())) { StartupBlocked = true; Controller.Stop(); World.Stop(); return false; }
             if (Settings.enabled && !Settings.validateOnly && !World.Activate()) { StartupBlocked = true; Controller.Stop(); World.Stop(); return false; }
             LiveSettings = Settings.enabled && !Settings.validateOnly;
         }
