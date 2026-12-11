@@ -11,6 +11,8 @@
   retaining the older native adapter fallback and native key consumption.
 - Verify automatic chest, urn, normal-barrel and armor-rack completion in the
   isolated 1.4.1 client. Preserve the existing 1.3.1 observer path.
+- Verify locked chests stay closed without keys, consume one carried key per
+  automatic opening, and remove the stack when its last key is consumed.
 
 ## 0.13.0 — 2026-12-10
 

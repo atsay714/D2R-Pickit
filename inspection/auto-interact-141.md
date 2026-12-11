@@ -89,6 +89,35 @@ where all seven selected plugins loaded and Auto Deposit integration and
 Auto Interact activated. No 1.3.1 character was entered for that regression
 check. All 31 CTests and seven packaging tests passed on the final build.
 
+### Locked-chest key consumption on the final build
+
+On 2026-12-10, the final versioned DLL above was tested live on the isolated
+1.4.1-beta client with the same disposable sorceress, range 20, and
+`locked_chests=true`. `god 1` protected the character during this check.
+No object tables or DLL code were changed for the test.
+
+1. With no carried keys, `cheat ospawn 5,10` spawned ten ordinary chests in
+   Blood Moor. Auto Interact opened nine. The remaining chest stayed closed
+   through repeated scans for over a minute; its displayed label was
+   **Locked Chest**. A manual click was used only during this no-key phase
+   to confirm that label; it did not open the chest.
+2. In town, `cheat spawn key,qty=2,inv=0` created a carried key stack. The
+   inventory tooltip confirmed **Quantity: 2 of 12** before returning.
+3. After returning to Blood Moor and clicking nearby ground, Auto Interact
+   opened that previously locked chest. There was no manual chest click
+   after adding keys. The key tooltip then confirmed **Quantity: 1 of 12**.
+4. `cheat ospawn 5,20` created another batch. Seventeen opened initially.
+   Moving around an obstruction caused one more automatic opening, and the
+   final carried key disappeared from the inventory. Two chests remained
+   closed; their lock state was not individually inspected.
+
+The final status reported actor-observations 1, scans 4,449, attempts 28,
+completed 28, no-progress 0, cooldown-skips 0, native-refused 0,
+read-failures 0 and queue-failures 0. This verifies the no-key guard, actual
+native key consumption from 2 to 1, and consumption/removal of the last key
+on the final 0.13.1 build. The character was saved and the isolated client
+closed normally. The plugin log is retained under ignored `.local/issue8/`.
+
 ## Regression coverage and limits
 
 The 31-test Windows suite includes rejection after changing any byte in the
@@ -97,7 +126,7 @@ memory, and the old chest body on the new path. Native fixtures check external
 actor activation without a legacy hook, SDK quantity failures/zero/negative
 values, and the existing native fallback, identity and interaction guards.
 
-Actual locked-chest key consumption, every scenery category, controller use,
-TCP/IP, other 1.4.1 plugins and arbitrary packed/modded object tables remain
-outside these live checks. The separate stationary post-cast item/gold pickup
+Every scenery category, controller use, TCP/IP, other 1.4.1 plugins and
+arbitrary packed/modded object tables remain outside these live checks. The
+separate stationary post-cast item/gold pickup
 qualification from issue 8 remains unchanged.
