@@ -229,6 +229,8 @@ void Window::Layout() {
         MoveWindow(rangeLabels[i], x, px(290), width / 2 - px(24), px(24), TRUE);
         MoveWindow(ranges[i], x, px(318), px(100), px(28), TRUE);
     }
+    MoveWindow(rangeLabels[2], margin + px(16), px(355), width - px(32), px(24), TRUE);
+    MoveWindow(ranges[2], margin + px(16), px(383), px(100), px(28), TRUE);
     MoveWindow(potionToggles[15],margin+px(16),px(87),width-px(32),px(26),TRUE);
     for(std::size_t family=0;family<3;++family) {
         MoveWindow(potionLabels[family],margin+px(16),px(125+static_cast<int>(family)*80),width-px(32),px(24),TRUE);
@@ -236,7 +238,7 @@ void Window::Layout() {
             MoveWindow(potionToggles[family*5+choice],margin+px(16)+static_cast<int>(choice)*width/5,px(153+static_cast<int>(family)*80),width/5-px(12),px(26),TRUE);
     }
     MoveWindow(potionHelp,margin+px(16),px(385),width-px(32),px(65),TRUE);
-    MoveWindow(ownership, margin + px(16), px(360), width - px(32), px(85), TRUE);
+    MoveWindow(ownership, margin + px(16), px(418), width - px(32), px(50), TRUE);
     for (std::size_t i = 0; i < interactToggles.size(); ++i)
         MoveWindow(interactToggles[i], margin + px(16) + static_cast<int>(i / 4) * width / 2,
             px(100 + static_cast<int>(i % 4) * 29), width / 2 - px(24), px(26), TRUE);
@@ -322,7 +324,7 @@ void Window::Refresh() {
     for (std::size_t i = 0; i < ranges.size(); ++i) {
         // UI-thread refreshes must not replace a value the user is still typing.
         if (newDraft || (!invalidRanges[i] && GetFocus() != ranges[i])) {
-            SetWindowTextW(ranges[i], std::to_wstring(i ? config.teleportRange : config.walkingRange).c_str());
+            SetWindowTextW(ranges[i], std::to_wstring(i == 2 ? config.pickupDelayMs : i ? config.teleportRange : config.walkingRange).c_str());
             invalidRanges[i] = false;
         }
     }
@@ -384,8 +386,8 @@ void Window::ShowTab() {
     for (auto child : interactNumbers) ShowWindow(child, interact ? SW_SHOW : SW_HIDE);
     ShowWindow(interactHelp, interact ? SW_SHOW : SW_HIDE);
     SetWindowTextW(sourceLabel, potions ? L"Potion routing" : interact ? L"Auto Interact" : currentSource.c_str());
-    const bool invalid = invalidRanges[0] || invalidRanges[1];
-    SetWindowTextW(statusLabel, !interact && invalid ? L"Pickup distance must be a whole number from 1 to 9999."
+    const bool invalid = std::any_of(invalidRanges.begin(), invalidRanges.end(), [](bool value) { return value; });
+    SetWindowTextW(statusLabel, !interact && invalid ? (invalidRanges[2] ? L"Pickup delay must be a whole number from 0 to 10000 ms." : L"Pickup distance must be a whole number from 1 to 9999.")
         : interact ? Wide(activeInteract.status).c_str()
         : items && currentStatus.empty() ? L"Check items to pick them up. Uncheck items to leave them. The buttons below affect all search results."
         : currentStatus.c_str());
@@ -439,7 +441,8 @@ auto Window::Message(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) -> LRESULT {
             toggles[i] = control(L"BUTTON", Wide(ToggleLabels[i]).c_str(), WS_TABSTOP | BS_AUTOCHECKBOX, 200 + static_cast<int>(i));
         rangeLabels[0] = control(L"STATIC", L"Pickup distance while moving", 0, 0);
         rangeLabels[1] = control(L"STATIC", L"Pickup distance after casting", 0, 0);
-        for (int i = 0; i < 2; ++i) {
+        rangeLabels[2] = control(L"STATIC", L"Pickup delay (ms, 0-10000; 0 = immediate; items only)", 0, 0);
+        for (int i = 0; i < 3; ++i) {
             ranges[i] = control(L"EDIT", L"4", WS_TABSTOP | WS_BORDER | ES_NUMBER | ES_AUTOHSCROLL, 220 + i);
             SendMessageW(ranges[i], EM_SETLIMITTEXT, 10, 0);
         }
@@ -464,7 +467,7 @@ auto Window::Message(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) -> LRESULT {
         close = control(L"BUTTON", L"Close", WS_TABSTOP | BS_PUSHBUTTON, CloseId);
         statusLabel = control(L"STATIC", L"", 0, 0);
         if (!sourceLabel || !search || !filter || !countLabel || !list || !pickResults || !leaveResults || !resetResults || !importRules || !exportRules || !save || !close || !statusLabel || !tabs || !ownership
-            || std::any_of(toggles.begin(), toggles.end(), [](HWND child) { return !child; }) || !ranges[0] || !ranges[1]
+            || std::any_of(toggles.begin(), toggles.end(), [](HWND child) { return !child; }) || !ranges[0] || !ranges[1] || !ranges[2]
             || !interactHelp || std::any_of(interactToggles.begin(), interactToggles.end(), [](HWND child) { return !child; })
             || std::any_of(interactNumbers.begin(), interactNumbers.end(), [](HWND child) { return !child; })) return -1;
         EnableWindow(save, FALSE); Layout(); ShowTab(); updating = false; return 0;
@@ -550,15 +553,14 @@ auto Window::Message(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) -> LRESULT {
             const auto index = static_cast<std::uint32_t>(LOWORD(wp) - 200);
             Emit({WindowActionKind::Toggle, index, {}, SendMessageW(toggles[index], BM_GETCHECK, 0, 0) == BST_CHECKED ? 1 : 0}); return 0;
         }
-        if ((LOWORD(wp) == 220 || LOWORD(wp) == 221) && HIWORD(wp) == EN_CHANGE && !updating) {
+        if ((LOWORD(wp) >= 220 && LOWORD(wp) <= 222) && HIWORD(wp) == EN_CHANGE && !updating) {
             const auto index = static_cast<std::uint32_t>(LOWORD(wp) - 220);
             std::array<wchar_t, 32> text{}; GetWindowTextW(ranges[index], text.data(), static_cast<int>(text.size()));
             const auto input = Utf8(text.data()); std::uint32_t value{};
             const auto [last, ec] = std::from_chars(input.data(), input.data() + input.size(), value);
-            invalidRanges[index] = ec != std::errc{} || last != input.data() + input.size() || value < 1
-                || value > Reimagined::PickupBridge::MaximumPickupDistance;
+            invalidRanges[index] = ec != std::errc{} || last != input.data() + input.size() || (index == 2 ? value > 10000 : value < 1 || value > Reimagined::PickupBridge::MaximumPickupDistance);
             ShowTab();
-            if (!invalidRanges[index]) Emit({WindowActionKind::Range, index, {}, static_cast<int>(value)});
+            if (!invalidRanges[index]) Emit({index == 2 ? WindowActionKind::Delay : WindowActionKind::Range, index, {}, static_cast<int>(value)});
             return 0;
         }
         if (LOWORD(wp) == SearchId && HIWORD(wp) == EN_CHANGE && !updating) {

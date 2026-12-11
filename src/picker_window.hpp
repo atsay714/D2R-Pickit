@@ -7,7 +7,7 @@
 #include <memory>
 
 namespace RuffnecKk::AutoPickup::Picker {
-enum class WindowActionKind { Search, Filter, Choice, Save, Close, Toggle, Range, BulkChoice, Tab, InteractToggle, InteractNumber, PotionToggle, ImportRules, ExportRules, FileError };
+enum class WindowActionKind { Search, Filter, Choice, Save, Close, Toggle, Range, Delay, BulkChoice, Tab, InteractToggle, InteractNumber, PotionToggle, ImportRules, ExportRules, FileError };
 struct WindowAction { WindowActionKind kind{}; std::uint32_t code{}; Choice choice{}; int value{};
     std::shared_ptr<const std::vector<std::uint32_t>> targets;
     std::wstring path{};
@@ -65,7 +65,7 @@ private:
     HWND importRules{}, exportRules{};
     HWND tabs{}, ownership{};
     std::array<HWND, ToggleLabels.size()> toggles{};
-    std::array<HWND, 2> rangeLabels{}, ranges{};
+    std::array<HWND, 3> rangeLabels{}, ranges{};
     std::array<HWND, Reimagined::InteractSettings::ToggleLabels.size()> interactToggles{};
     std::array<HWND, 3> interactLabels{}, interactNumbers{};
     HWND interactHelp{};
@@ -75,7 +75,7 @@ private:
     Reimagined::InteractSettings::View pendingInteract, activeInteract;
     std::wstring currentSource, currentStatus;
     bool pickitDirty{};
-    std::array<bool, 2> invalidRanges{};
+    std::array<bool, 3> invalidRanges{};
     std::uint64_t pendingGeneration{}, activeGeneration{};
     HFONT font{};
     UINT dpi{96};

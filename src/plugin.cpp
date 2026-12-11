@@ -8,6 +8,8 @@
 #include "action_hooks.hpp"
 #include "command_hooks.hpp"
 #include "item_retry.hpp"
+#include "item_delay.hpp"
+#include "pickup_clock.hpp"
 #include "picker_ui.hpp"
 #include "auto_interact/service.hpp"
 #include "teleport_owner.hpp"
@@ -36,6 +38,7 @@ void OnModernAction(void*, void*, std::uint8_t) noexcept;
 std::shared_mutex SettingsMutex;
 Picker::Interface SettingsPanel;
 void CancelWalkingFollowUps() noexcept;
+void ResetItemVisibility() noexcept;
 auto SnapshotSettings() -> Config { std::shared_lock lock(SettingsMutex); return Settings; }
 auto PostCastConfig(const Config& config) -> Reimagined::EmbeddedTeleportPickup::Config {
     Reimagined::EmbeddedTeleportPickup::Config result;
@@ -56,6 +59,7 @@ void ApplyItemSelection(Config config) {
     }
     const auto current = SnapshotSettings();
     if (!current.enabled || !current.walkingEnabled) CancelWalkingFollowUps();
+    if (!current.enabled) ResetItemVisibility();
     // Do not hold the scan-policy lock while taking the scheduler lock.
     if (EmbeddedTeleportReady) Reimagined::EmbeddedTeleportPickup::Apply(PostCastConfig(SnapshotSettings()));
 }
@@ -72,6 +76,7 @@ GetItemCodeFn GetItemCode{};
 std::mutex ScanApiMutex;
 bool ScanApiReady{};
 ItemRetryCooldown ItemRetries;
+ItemVisibilityDelay ItemDelays;
 std::mutex ItemRetryMutex;
 std::uint64_t RetryEpoch{};
 const D2RL::LifecycleServiceV1* RetryLifecycle{};
@@ -118,11 +123,36 @@ auto BeginItemRequest(PickupIdentity key, std::uint64_t now, std::uint64_t epoch
     std::lock_guard lock(ItemRetryMutex);
     return epoch == RetryEpoch && ItemRetries.TryArm(key, now);
 }
+auto BeginObservation(std::uint64_t epoch, std::uint64_t now) noexcept -> std::uint64_t {
+    std::lock_guard lock(ItemRetryMutex);
+    return epoch == RetryEpoch ? ItemDelays.Begin(now) : 0;
+}
+void TouchItem(PickupIdentity key, std::uint64_t serial, std::uint64_t epoch) noexcept {
+    std::lock_guard lock(ItemRetryMutex);
+    if (epoch == RetryEpoch) ItemDelays.Touch(key, serial);
+}
+auto VisibleItem(PickupIdentity key, std::uint64_t serial, std::uint64_t now, bool discover, std::uint64_t epoch) noexcept -> bool {
+    std::lock_guard lock(ItemRetryMutex);
+    return epoch == RetryEpoch && ItemDelays.Ready(key, now, Settings.pickupDelayMs, serial, discover);
+}
+void AttemptedVisibleItem(PickupIdentity key, std::uint64_t epoch) noexcept {
+    std::lock_guard lock(ItemRetryMutex);
+    if (epoch == RetryEpoch) ItemDelays.Attempted(key);
+}
+auto FinishObservation(std::uint32_t player, std::uint64_t serial, std::uint64_t now, std::uint64_t epoch) noexcept -> std::uint64_t {
+    std::lock_guard lock(ItemRetryMutex);
+    return serial && epoch == RetryEpoch ? ItemDelays.Complete(player, serial, now, Settings.pickupDelayMs) : 0;
+}
 void ResetItemRetries() noexcept {
     std::lock_guard lock(ItemRetryMutex);
     ++RetryEpoch;
-    ItemRetries.Reset();
+    ItemRetries.Reset(); ItemDelays.Reset();
 }
+void ResetItemVisibility() noexcept {
+    std::lock_guard lock(ItemRetryMutex);
+    ItemDelays.Reset();
+}
+
 void __cdecl OnRetrySessionEvent(const D2RL::PluginContext*, const D2RL::Lifecycle::GameplayEvent* event, void*) noexcept {
     if (!D2RL::Lifecycle::HasGameplayEventField(event, D2RL::Lifecycle::GameplayEventRequiredSize)) return;
     std::lock_guard lock(WalkingMutex);
@@ -163,42 +193,50 @@ auto PrepareRetryLifecycle(bool registerListeners) noexcept -> bool {
     return true;
 }
 
-void ScanNative(void* player, std::uint32_t distanceLimit, std::uint64_t now) noexcept {
-    if (!Settings.enabled || Settings.validateOnly || !player) return;
-    if (distanceLimit < 1 || distanceLimit > Reimagined::PickupBridge::MaximumPickupDistance) return;
+auto ScanNative(void* player, std::uint32_t distanceLimit, std::uint64_t now, bool discover) noexcept -> std::uint64_t {
+    if (!Settings.enabled || Settings.validateOnly || !player) return 0;
+    if (distanceLimit < 1 || distanceLimit > Reimagined::PickupBridge::MaximumPickupDistance) return 0;
     const auto epoch = CurrentRetryEpoch();
     __try {
         Metrics.scans.fetch_add(1, std::memory_order_relaxed);
         auto* room = GetUnitRoom(player);
-        if (!room || UnitType(player) != 0) return;
+        if (!room || UnitType(player) != 0) return 0;
         const auto playerId = UnitId(player);
-        if (playerId == UINT32_MAX) return;
+        if (playerId == UINT32_MAX) return 0;
         void** rooms{}; std::uint32_t count{};
         GetRoomNeighbours(room, &rooms, &count);
-        if (!rooms || !count || count > 4096) return;
+        if (!rooms || !count || count > 4096) return 0;
+        std::uint64_t serial{};
+        if (Settings.pickupDelayMs || !discover) { serial = BeginObservation(epoch, now); if (!serial) return 0; }
         void* selectedUnit{};
         PickupIdentity selected{}; bool found{}; std::int32_t nearest = INT_MAX; std::size_t visited{};
         for (std::uint32_t i = 0; i < count; ++i) for (void* unit = GetRoomFirstUnit(rooms[i]); unit; unit = GetNextUnit(unit)) {
-            if (++visited > 262144) return;
+            if (++visited > 262144) return 0;
             if (UnitType(unit) != ItemType || UnitMode(unit) != GroundMode) continue;
             const auto code = GetItemCode(unit);
+            const PickupIdentity candidate{playerId, UnitId(unit), code};
+            if (!candidate.Valid()) continue;
+            if (serial) TouchItem(candidate, serial, epoch);
             if (!Settings.Selects(code)) continue;
             const auto potion = PotionRouting::ClassifyPackedCode(code);
             if (Settings.potionRouting.enabled && potion.family != PotionRouting::Family::Unknown
                 && !PotionRouting::CanRoute(player, unit, Settings.potionRouting.families[static_cast<std::size_t>(potion.family)])) continue;
             const auto distance = UnitDistance(player, unit);
             if (distance < 0 || static_cast<std::uint32_t>(distance) > distanceLimit
-                || distance >= nearest || UnitCollision(player, unit, PickupCollisionMask) != 0) continue;
-            const PickupIdentity candidate{playerId, UnitId(unit), code};
-            if (!candidate.Valid()) continue;
+                || (!serial && distance >= nearest) || UnitCollision(player, unit, PickupCollisionMask) != 0) continue;
+            if (serial) {
+                if (!VisibleItem(candidate, serial, now, discover, epoch)) continue;
+            } else if (!discover) continue;
+            if (distance >= nearest) continue;
             if (!ItemReady(candidate, now, epoch)) { Metrics.retrySkips.fetch_add(1, std::memory_order_relaxed); continue; }
             selected = candidate; selectedUnit = unit; found = true; nearest = distance;
         }
-        if (!found) return;
+        if (!found) return FinishObservation(playerId, serial, now, epoch);
         // Arm every request before native code: false, an exception, or a
         // reported success that leaves the item on the ground all need a delay.
         // Successful removals disappear from enumeration; other items stay ready.
-        if (!BeginItemRequest(selected, now, epoch)) { Metrics.retrySkips.fetch_add(1, std::memory_order_relaxed); return; }
+        if (!BeginItemRequest(selected, now, epoch)) { Metrics.retrySkips.fetch_add(1, std::memory_order_relaxed); return 0; }
+        if (serial) AttemptedVisibleItem(selected, epoch);
         const auto attempt = Metrics.attempts.fetch_add(1, std::memory_order_relaxed) + 1;
         // Custom routing applies only to selected potions while opted in.
         // Other items and manual pickups retain their native placement.
@@ -213,20 +251,22 @@ void ScanNative(void* player, std::uint32_t distanceLimit, std::uint64_t now) no
                 static_cast<unsigned long long>(attempt), selected.item, nearest, distanceLimit, picked ? "true" : "false");
             Context->LogInfo(message);
         }
+        return FinishObservation(playerId, serial, now, epoch);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         const auto n = Metrics.exceptions.fetch_add(1, std::memory_order_relaxed) + 1;
         if (Context && (n <= 3 || n % 100 == 0)) Context->LogWarn("AutoPickupAnything: native scan skipped after an exception.");
     }
+    return 0;
 }
-void Scan(void* player, std::uint32_t distanceLimit = 0, std::uint64_t now = GetTickCount64()) noexcept {
+auto Scan(void* player, std::uint32_t distanceLimit = 0, std::uint64_t now = Reimagined::PickupTiming::Now(), bool discover = true) noexcept -> std::uint64_t {
     // Keep the guard outside the SEH body; the native scan sees one complete
     // policy even if Apply & Save runs on the UI thread during a movement scan.
     std::shared_lock lock(SettingsMutex);
     if (!distanceLimit) {
-        if (!Settings.walkingEnabled) return;
+        if (!Settings.walkingEnabled) return 0;
         distanceLimit = Settings.walkingRange;
     }
-    ScanNative(player, distanceLimit, now);
+    return ScanNative(player, distanceLimit, now, discover);
 }
 auto ExternalRangeScan(void* player, std::uint32_t distanceLimit) noexcept -> bool {
     std::lock_guard lock(ScanApiMutex);
@@ -235,6 +275,13 @@ auto ExternalRangeScan(void* player, std::uint32_t distanceLimit) noexcept -> bo
     { std::shared_lock settingsLock(SettingsMutex); if (!Settings.enabled || Settings.validateOnly) return false; }
     Metrics.external.fetch_add(1, std::memory_order_relaxed);
     Scan(player, distanceLimit); return true;
+}
+auto EmbeddedItemScan(void* player, std::uint32_t distanceLimit, std::uint64_t now, bool discover) noexcept -> std::uint64_t {
+    // Retain the public bridge's unload barrier for the richer internal callback.
+    std::lock_guard lock(ScanApiMutex);
+    if (!ScanApiReady || !player || distanceLimit < 1 || distanceLimit > Reimagined::PickupBridge::MaximumPickupDistance) return 0;
+    Metrics.external.fetch_add(1, std::memory_order_relaxed);
+    return Scan(player, distanceLimit, now, discover);
 }
 auto ExternalScan(void* player) noexcept -> bool { return ExternalRangeScan(player, StandardPickupDistance); }
 constexpr Reimagined::PickupBridge::ApiV1 ScanApi{sizeof(Reimagined::PickupBridge::ApiV1), Reimagined::PickupBridge::Version, ExternalScan};
@@ -246,8 +293,9 @@ auto __fastcall HookTrigger(void* game, void* player, void* packet, std::int32_t
     if (!Reimagined::ActionHooks::IsMovement(opcode) || !OriginalTriggers[opcode]) return 1;
     const auto result = OriginalTriggers[opcode](game, player, packet, size);
     Metrics.actions.fetch_add(1, std::memory_order_relaxed);
-    Scan(player);
-    ScheduleWalkingFollowUp(game, player);
+    const auto now = Reimagined::PickupTiming::Now();
+    const auto pending = Scan(player, 0, now);
+    ScheduleWalkingFollowUp(game, player, now, pending);
     return result;
 }
 bool AcceptModernActor(void* game, void* player) noexcept {
@@ -257,7 +305,9 @@ void OnModernAction(void* game, void* player, std::uint8_t opcode) noexcept {
     AutoInteract::ObserveActor(game, player);
     if (Reimagined::ActionHooks::IsMovement(opcode)) {
         Metrics.actions.fetch_add(1, std::memory_order_relaxed);
-        Scan(player); ScheduleWalkingFollowUp(game, player);
+        const auto now = Reimagined::PickupTiming::Now();
+        const auto pending = Scan(player, 0, now);
+        ScheduleWalkingFollowUp(game, player, now, pending);
     } else if (EmbeddedTeleportReady) Reimagined::EmbeddedTeleportPickup::OnAction(game, player);
 }
 #include "pickup_validation.inc"
@@ -307,9 +357,9 @@ auto Status(D2R::Game::Client*, const D2RL::ConsoleCommandContext* command, void
     if (!command || !command->plugin) return D2RL::ConsoleCommandResult::Failed;
     std::shared_lock lock(SettingsMutex);
     char message[768]{};
-    std::snprintf(message, sizeof(message), "D2R Pickit 0.13.1: enabled=%s; validation-only=%s; walking-range=%u; post-cast=%s; post-cast-range=%u; scans=%llu; attempts=%llu; picked=%llu; refused=%llu; external-scans=%llu; exceptions=%llu; retry-skips=%llu; walking-follow-up-scans=%llu; walking-queue-failures=%llu.",
+    std::snprintf(message, sizeof(message), "D2R Pickit 0.13.1: enabled=%s; validation-only=%s; walking-range=%u; pickup-delay-ms=%u; post-cast=%s; post-cast-range=%u; scans=%llu; attempts=%llu; picked=%llu; refused=%llu; external-scans=%llu; exceptions=%llu; retry-skips=%llu; walking-follow-up-scans=%llu; walking-queue-failures=%llu.",
         Settings.enabled ? "true" : "false", Settings.validateOnly ? "true" : "false",
-        Settings.walkingRange, StandaloneTeleport ? "standalone-owned" : Settings.teleportEnabled ? "built-in" : "off", Settings.teleportRange,
+        Settings.walkingRange, Settings.pickupDelayMs, StandaloneTeleport ? "standalone-owned" : Settings.teleportEnabled ? "built-in" : "off", Settings.teleportRange,
         static_cast<unsigned long long>(Metrics.scans.load()), static_cast<unsigned long long>(Metrics.attempts.load()),
         static_cast<unsigned long long>(Metrics.picked.load()), static_cast<unsigned long long>(Metrics.refused.load()),
         static_cast<unsigned long long>(Metrics.external.load()), static_cast<unsigned long long>(Metrics.exceptions.load()),
@@ -354,7 +404,7 @@ D2RL_PLUGIN_EXPORT auto D2RLoaderLoadPlugin(const D2RL::PluginContext* context) 
         if (!PotionRouting::Prepare(context)) return false;
         if (!PrepareRetryLifecycle(!Settings.validateOnly)) { PotionRouting::Stop(); return false; }
         if (!StandaloneTeleport) {
-            if (!Reimagined::EmbeddedTeleportPickup::Start(context, PostCastConfig(Settings), ExternalRangeScan, !Reimagined::PickupCoexist::Inspect(context, L"d2rl-teleport-auto-pickup.dll", Reimagined::PickupCoexist::Role::YieldingTeleport).cooperative, ModernCommands.Ready())) {
+            if (!Reimagined::EmbeddedTeleportPickup::Start(context, PostCastConfig(Settings), EmbeddedItemScan, !Reimagined::PickupCoexist::Inspect(context, L"d2rl-teleport-auto-pickup.dll", Reimagined::PickupCoexist::Role::YieldingTeleport).cooperative, ModernCommands.Ready())) {
                 Reimagined::EmbeddedTeleportPickup::Stop(); StopRetryLifecycle(); PotionRouting::Stop();
                 context->LogError("D2R Pickit: built-in post-cast compatibility/services failed; no walking hooks installed."); return false;
             }

@@ -44,13 +44,13 @@ auto IsWalking(void* player) noexcept -> bool {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-void ScheduleWalkingFollowUp(void* game, void* player, std::uint64_t now = GetTickCount64()) noexcept {
+void ScheduleWalkingFollowUp(void* game, void* player, std::uint64_t now = Reimagined::PickupTiming::Now(), std::uint64_t pendingUntil = 0) noexcept {
     std::lock_guard lock(WalkingMutex);
     if (!WalkingThreads || !WalkingPickupEnabled()) return;
     std::uint32_t id{};
     if (!CaptureWalkingActor(game, player, id)) return;
     const auto ticket = WalkingFollowUps.Arm(reinterpret_cast<std::uintptr_t>(game), id,
-        now, WalkingIntervalMs, WalkingSettleMs);
+        now, WalkingIntervalMs, WalkingSettleMs, pendingUntil);
     if (ticket) QueueWalkingTick(ticket);
 }
 
@@ -62,9 +62,10 @@ void WalkingTickAt(const D2RL::PluginContext* context, std::uint64_t ticket, std
     if (!batch.again) return;
     for (std::size_t i = 0; i < batch.count; ++i) {
         auto* player = WalkingActor(reinterpret_cast<void*>(batch.game), batch.players[i]);
-        if (!player) continue;
+        if (!player) { WalkingFollowUps.SetPending(ticket, batch.players[i], 0); continue; }
         Metrics.walkingScans.fetch_add(1, std::memory_order_relaxed);
-        Scan(player, 0, now); // Live walking radius and item policy.
+        const auto pending = Scan(player, 0, now, batch.discover[i]);
+        WalkingFollowUps.SetPending(ticket, batch.players[i], pending); // Live walking radius and item policy.
         // Keep following a long path while the player moves. A short grace
         // period catches arrival/animation transitions, then polling retires.
         if (IsWalking(player)) WalkingFollowUps.Arm(batch.game, batch.players[i], now, WalkingIntervalMs, WalkingSettleMs);
@@ -73,5 +74,5 @@ void WalkingTickAt(const D2RL::PluginContext* context, std::uint64_t ticket, std
 }
 
 void __cdecl WalkingTick(const D2RL::PluginContext* context, void* data) noexcept {
-    WalkingTickAt(context, static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(data)), GetTickCount64());
+    WalkingTickAt(context, static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(data)), Reimagined::PickupTiming::Now());
 }

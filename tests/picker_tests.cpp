@@ -67,7 +67,7 @@ int main(int argc, char** argv) {
     CHECK(!SaveSelection("[item_codes]\ninclude = [\"bad code\"]", initial, draft, output, error));
     Config common;
     common.enabled = false; common.vanilla[1] = false; common.reimagined[2] = false;
-    common.walkingRange = 9; common.teleportRange = 12; common.teleportGold = false;
+    common.pickupDelayMs = 1234; common.walkingRange = 9; common.teleportRange = 12; common.teleportGold = false;
     CHECK(SaveSettings("# my settings\nvalidate_only = true # keep diagnostic mode\n[d2rl]\nmatch=[]\ncustom=42\n", initial, common, output, error));
     CHECK(ParseConfig(output, reread, error) && SameSettings(reread, common) && reread.validateOnly);
     CHECK(output.find("# my settings") != std::string::npos && output.find("# keep diagnostic mode") != std::string::npos && output.find("custom=42") != std::string::npos);

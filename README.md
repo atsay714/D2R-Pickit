@@ -105,6 +105,8 @@ and explains removing it and restarting. Item pickup continues to work.
 enabled = true
 # Optional troubleshooting mode; compatibility checks always run.
 validate_only = false
+# Item visibility delay after first eligible observation (0..10000 ms; 0 = immediate).
+pickup_delay_ms = 0
 
 [walking]
 enabled = true
@@ -148,7 +150,7 @@ include = []
 exclude = []
 
 [d2rl]
-match = ["enabled", "validate_only", "vanilla.gems", "vanilla.runes", "vanilla.keys", "vanilla.health_potions", "vanilla.mana_potions", "vanilla.rejuvenation_potions", "reimagined.gems", "reimagined.gem_stacks", "reimagined.rune_stacks", "item_codes.include", "item_codes.exclude", "walking.enabled", "walking.pickup_range", "teleport.enabled", "teleport.gold", "teleport.items", "teleport.pickup_range", "teleport.interval_ms", "teleport.window_ms"]
+match = ["enabled", "validate_only", "pickup_delay_ms", "vanilla.gems", "vanilla.runes", "vanilla.keys", "vanilla.health_potions", "vanilla.mana_potions", "vanilla.rejuvenation_potions", "reimagined.gems", "reimagined.gem_stacks", "reimagined.rune_stacks", "item_codes.include", "item_codes.exclude", "walking.enabled", "walking.pickup_range", "teleport.enabled", "teleport.gold", "teleport.items", "teleport.pickup_range", "teleport.interval_ms", "teleport.window_ms"]
 ```
 
 | Setting | Includes |
@@ -211,6 +213,19 @@ the full default config above. Restart the game after editing.
 
 Press **Ctrl+P**, rebind **Auto Pickup Settings** in D2R's Controls menu, or run
 `auto-pickup-settings` in the loader console. Search by item name or exact code.
+With the optional **I Hate TOMLs** plugin installed, Pickit also appears with a
+blue **own window** gem. Its gear button opens the same settings window; opening
+it again keeps your unsaved draft. IHT is not required or bundled, and loaders
+without its communication service retain the existing hotkey and console UI.
+Pickit continues to save through its own `auto-pickup-anything.toml`.
+
+IHT's blue-mode API currently cannot specify Pickit's Hub slug
+(`auto-pickup-anything`), so its update lookup for the display name **D2R Pickit**
+remains an upstream follow-up. IHT also restores its own backed-up config values
+at startup: while using it, edit settings in the game or follow its
+[config-copy instructions](https://github.com/wild-healer/D2R-Tools/blob/main/plugins/i-hate-tomls/README.md#config-copies)
+when editing TOML manually.
+
 A resizable Windows overlay opens over the game with a scrollable **Item picker**
 list. Every row has a checkbox: checked means pick up, unchecked means leave it.
 Clicking a checkbox creates an explicit Include/Exclude override; the policy
@@ -232,9 +247,10 @@ and pointer movement does not wait for a software cursor repaint. Radius
 controls repaint on open without requiring hover.
 
 The **General** tab has a master switch, all nine category checkboxes,
-walking/post-cast switches, post-cast gold/items switches and two radius number fields
-(1-9999, default 4; native distance units, not yards). The newer native panel exposes
-these through **Options / Items** and paged Change buttons.
+walking/post-cast switches, post-cast gold/items switches, two pickup distance
+fields (1-9999, default 4; native units, not yards), and a shared item delay
+(0-10000 ms, default 0). The newer native panel exposes these through
+**Options / Items** and paged Change buttons.
 
 **Apply & Save** writes these settings and the include/exclude lists to the
 existing active-scope TOML, then applies them to walking and built-in post-cast scans.
@@ -242,7 +258,7 @@ Closing without saving discards the draft. A failed config write leaves the
 previous selection active. If another editor changed the lists after opening
 the panel, close and reopen it before saving. Comments, diagnostic/timing settings
 and loader metadata are preserved. Manual TOML edits and `validate_only` still
-require restarting. Category, master and radius changes saved through the window
+require restarting. Category, master, radius and pickup-delay changes saved through the window
 apply live. Turning the master off retains your selections and stops this plugin's
 item and built-in post-cast gold requests. The game's own gold pickup and other
 plugins keep their normal behavior.
@@ -406,6 +422,35 @@ state contains player/item IDs and item codes, not stored native pointers, and
 resets on game join/leave, local-player readiness, and plugin unload. A full
 inventory does not stop all item attempts: native stacking or Auto Deposit may
 still accept an item. The plugin preserves those normal pickup paths.
+
+### Item pickup delay
+
+Set **General > Pickup delay (ms)**, or root `pickup_delay_ms` in the TOML,
+to **0-10000 milliseconds**. The default **0** preserves immediate pickup;
+**1000** leaves eligible loot on the ground for at least one second after
+Pickit first observes it. This is a minimum observation delay, not a drop
+creation timestamp or a pause between different pickups. Actual attempts occur
+on the next eligible scan/game update after the delay.
+
+The timer is shared by walking, built-in post-cast item pickup and both item-scan
+bridge versions. Repeated movement/casts do not restart it. Item-only follow-ups
+finish already observed loot after the ordinary walking/post-cast window ends;
+they do not discover new drops or extend gold pickup. Rules, radius, collision,
+potion routing and the separate one-second request retry cooldown still apply.
+Gold timing and Auto Interact are unchanged.
+
+**Apply & Save** changes the delay live, including waiting items, using their
+original first-observation times. Setting it to 0 releases them on the next
+scan; increasing it extends their wait. Closing without saving keeps the active
+value. Old configs omit the key and load with 0. Manual TOML edits require a
+restart. Observed disappearance or a different item identity starts a fresh
+timer; disabling the pickup master or changing sessions clears observation state.
+
+When an older standalone Teleport plugin owns post-cast scanning, Pickit still
+enforces the item delay in its bridge, but cannot extend that plugin's scan
+window. A delay beyond its remaining window can require another cast/movement.
+Use built-in post-cast pickup (or cooperative Teleport 0.3.5+) for item-only
+continuations. Gold remains controlled by the owning collector.
 
 ### Built-in post-cast pickup and standalone compatibility
 

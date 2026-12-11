@@ -2,6 +2,37 @@
 
 Current project author and maintainer: [atsay714](https://github.com/atsay714).
 
+`src/i_hate_tomls_client.h` implements the blue-mode subset of the documented
+header-only I Hate TOMLs client, with the same `PluginMenu::Connection::StartInterface`
+entry point and `settings-menu` version-1 wire layout. Protocol reference:
+[wild-healer/D2R-Tools](https://github.com/wild-healer/D2R-Tools/blob/074266ce5e494556768f8987ba32c6d39a14aca1/plugins/i-hate-tomls/include/i_hate_tomls_client.h),
+commit `074266ce5e494556768f8987ba32c6d39a14aca1`, header blob
+`a317e8d8d6604dab9667714937b009e8dc9989ff`. That header and its
+[integration guide](https://github.com/wild-healer/D2R-Tools/blob/074266ce5e494556768f8987ba32c6d39a14aca1/plugins/i-hate-tomls/INTEGRATION.md)
+explicitly permit copying the client into plugin sources. No IHT implementation,
+art or DLL is included. The local client validates table bounds and functions,
+owns/unregisters its deferred listener, resets retry state and releases its
+provider lease after removing its UI callback. Registration is optional and
+starts only after Pickit's settings UI is ready; opens enter Pickit's UI queue.
+
+`src/plugin_communication_sdk.hpp` is an authored adapter for the official
+PluginCommunication ABI-1 prefix through `releaseService`, service ID 21.
+Layout source: PluginSDK 0.4.0 at
+`03a5af9e0feb3f95f95e148e330e01f6635950df`,
+`include/D2RLPlugin/plugin_communication.h`, blob
+`3b596af62848369062e0875dc087f6336401c1fe`. Compile-time layout assertions and
+runtime version/size/function checks keep the vendored ABI-3 SDK unchanged and
+let older loaders omit this optional service. The existing PluginSDK MIT notice
+remains included in packages. Fake-provider and native/Win32 UI tests validate
+the adapter. `inspection/iht-blue-mode.md` records live blue-gem/gear checks
+in both load orders on D2RLoader 1.3.1-beta and 1.4.1-beta, draft preservation
+on each, and the 1.3.1 teardown assertions reproduced without plugins.
+
+Upstream follow-up: IHT 1.1.1's blue-mode `InterfaceInfo` has no Hub slug and
+its list derives one from the display name. Pickit's slug is
+`auto-pickup-anything`, while **D2R Pickit** derives `d2r-pickit`. No workaround,
+display-name change or duplicate green-mode registration is included.
+
 Portable pickup-rule imports use unmodified toml++ 3.4.0 at commit
 `30172438cee64926dc41fdd9c11fb3ba5b2ba9de` (MIT, Mark Gillard).
 `third_party/tomlplusplus/UPSTREAM.md` records its source and file hashes;

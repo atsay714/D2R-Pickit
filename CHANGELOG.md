@@ -2,6 +2,23 @@
 
 ## 0.13.1 — Unreleased
 
+- Add shared item pickup delay (`pickup_delay_ms`, 0-10000 ms; default 0),
+  editable in General settings and applied live. Walking, built-in post-cast
+  and both item-scan bridges share first-observation timers. Repeated actions
+  cannot bypass/reset them. Item-only continuations finish pending loot after
+  normal scan windows; gold timing and request retry cooldowns stay separate.
+  Add deterministic boundary, overlapping-path, long-delay, live-edit,
+  disappearance/replacement, bounded-cache, queue and lifecycle tests.
+  User-confirmed live operation on Reimagined; see `inspection/pickup-delay.md`.
+- Add optional I Hate TOMLs blue-mode integration: its gear opens Pickit's own
+  settings window without replacing an existing unsaved draft. Retain the
+  ABI-3 SDK and older-loader support with a checked communication-service
+  adapter. Cover both registration orders, missing/incompatible services,
+  UI initialization failure, native/Win32 opening and clean teardown in tests.
+  Verify blue gem/gear in both load orders on D2RLoader 1.3.1-beta and
+  1.4.1-beta, with unsaved drafts preserved on each. Shutdown is clean on
+  1.4.1; 1.3.1 exits with assertions also reproduced without plugins. See
+  `inspection/iht-blue-mode.md`. The Hub-slug override remains upstream work.
 - Restore built-in Auto Interact on D2RLoader 1.4.1. Reuse Pickit's validated
   SDK command actor source and admit the room getter before its shared hook.
 - Replace the obsolete packet-handler witness with the retained reach/shape

@@ -4,6 +4,7 @@
 #include "picker_catalog.hpp"
 #include "picker_window.hpp"
 #include "rules_files.hpp"
+#include "i_hate_tomls_client.h"
 #include <array>
 #include <deque>
 #include <mutex>
@@ -49,6 +50,7 @@ private:
     std::array<std::uint32_t, PageSize> visible{};
     std::string status;
     Window window;
+    PluginMenu::Connection menu;
     bool windowMode{};
     Reimagined::InteractSettings::Editor interact;
     bool interactTab{};
@@ -111,7 +113,7 @@ private:
             window.Update(matches, draft, source, status, !SameSettings(original, draft), overridesOnly, delegated, interact.view, rebuild, draftGeneration);
             return;
         }
-        const auto count = interactTab ? Reimagined::InteractSettings::ToggleLabels.size() + 3 : options ? ToggleLabels.size() + 2 + 16 : matches.size();
+        const auto count = interactTab ? Reimagined::InteractSettings::ToggleLabels.size() + 3 : options ? ToggleLabels.size() + 3 + 16 : matches.size();
         const auto pages = (std::max)(std::size_t{1}, (count + PageSize - 1) / PageSize);
         page = (std::min)(page, pages - 1);
         visible.fill(0);
@@ -138,10 +140,13 @@ private:
                 visible[i] = static_cast<std::uint32_t>(index + 1);
                 const bool locked = delegated && ((index >= 11 && index < ToggleLabels.size()) || index == ToggleLabels.size() + 1);
                 Enable("Choice" + suffix, !locked);
-                if(index>=ToggleLabels.size()+2) {
-                    const auto choice=index-ToggleLabels.size()-2;
+                if(index>=ToggleLabels.size()+3) {
+                    const auto choice=index-ToggleLabels.size()-3;
                     Enable("Choice"+suffix,true);
                     Text("Item"+suffix,PotionRouting::Label(choice)+": "+(PotionRouting::ToggleValue(draft.potionRouting,choice)?"On":"Off"));continue;
+                }
+                if (index == ToggleLabels.size() + 2) {
+                    Text("Item" + suffix, "Pickup delay (ms): " + std::to_string(draft.pickupDelayMs) + " (0 = immediate; items only; presets to 10000)"); continue;
                 }
                 const auto labelText = index < ToggleLabels.size() ? std::string(ToggleLabels[index]) + ": " + (ToggleValue(draft, index) ? "On" : "Off")
                     : std::string(index == ToggleLabels.size() ? "Pickup distance while moving: " : "Pickup distance after casting: ")
@@ -254,6 +259,12 @@ private:
                 case WindowActionKind::Toggle:
                     if (event.code < ToggleLabels.size() && (!self->delegated || event.code < 11)) {
                         SetToggle(self->draft, event.code, event.value != 0); self->status = "Unsaved changes"; self->Render();
+                    }
+                    break;
+                case WindowActionKind::Delay:
+                    if (event.value >= 0 && event.value <= 10000) {
+                        self->draft.pickupDelayMs = static_cast<std::uint32_t>(event.value);
+                        self->status = "Unsaved changes"; self->Render();
                     }
                     break;
                 case WindowActionKind::Range:
@@ -428,6 +439,17 @@ private:
     static void __cdecl ToggleUi(const D2RL::PluginContext*, void* data) noexcept {
         try { static_cast<Interface*>(data)->Open(); } catch (...) {}
     }
+    static void __cdecl OpenUi(const D2RL::PluginContext*, void* data) noexcept {
+        auto* self = static_cast<Interface*>(data);
+        try {
+            if (!self->context || (!self->windowMode && !self->panel)) return;
+            if (!self->IsOpen()) self->Open();
+            else if (self->windowMode) (void)self->window.Open(); // Focus without replacing the draft.
+        } catch (...) {}
+    }
+    static void __cdecl OpenFromMenu(void* data) noexcept {
+        (void)static_cast<Interface*>(data)->RequestOpen();
+    }
     static void __cdecl CloseUi(const D2RL::PluginContext*, void* data) noexcept {
         try { static_cast<Interface*>(data)->Close(); } catch (...) {}
     }
@@ -494,8 +516,13 @@ private:
                         const auto next = std::upper_bound(presets.begin(), presets.end(), radius);
                         radius = next == presets.end() ? presets.front() : *next;
                     }
-                    else if(index>=ToggleLabels.size()+2 && index<ToggleLabels.size()+18) {
-                        const auto choice=index-ToggleLabels.size()-2;
+                    else if (index == ToggleLabels.size() + 2) {
+                        constexpr std::array<std::uint32_t, 9> presets{0,100,250,500,1000,2000,3000,5000,10000};
+                        const auto next = std::upper_bound(presets.begin(), presets.end(), self->draft.pickupDelayMs);
+                        self->draft.pickupDelayMs = next == presets.end() ? 0 : *next;
+                    }
+                    else if(index>=ToggleLabels.size()+3 && index<ToggleLabels.size()+19) {
+                        const auto choice=index-ToggleLabels.size()-3;
                         PotionRouting::SetToggle(self->draft.potionRouting,choice,!PotionRouting::ToggleValue(self->draft.potionRouting,choice));
                     }
                     self->status = "Unsaved changes"; self->Render(); return Action::Consume;
@@ -510,6 +537,12 @@ private:
         return Action::Consume;
     }
 public:
+    // Open-only entry point for external callers. All draft/panel work stays on
+    // Pickit's UI queue; Ctrl+P and the console retain their toggle behavior.
+    auto RequestOpen() noexcept -> bool {
+        return context && threads && (windowMode || panel)
+            && threads->runOnUiThread(context, OpenUi, this) == D2RL::Threads::Result::Success;
+    }
     auto Start(const D2RL::PluginContext* ctx, SnapshotFn read, CommitFn apply, bool standalone = false, bool preferNative = false, const Reimagined::InteractSettings::Api* interactApi = nullptr) -> bool {
         interact.Bind(interactApi);
         context = ctx; snapshot = read; commit = apply; delegated = standalone;
@@ -572,9 +605,11 @@ public:
         if (!context->RegisterConsoleCommand(command) && !action) { Stop(); return false; }
         context->LogInfo(windowMode ? "AutoPickupAnything: scrollable Win32 item picker ready (Ctrl+P)."
             : "AutoPickupAnything: native item picker ready (Ctrl+P).");
+        (void)menu.StartInterface(context, OpenFromMenu, this);
         return true;
     }
     void Stop() noexcept {
+        menu.Stop();
         window.Stop();
         if (context) {
             if (action && input) input->unregisterAction(context, action);
