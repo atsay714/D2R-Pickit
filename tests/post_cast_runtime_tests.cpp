@@ -21,7 +21,9 @@ D2RL::Threads::Callback Queued{};
 void* QueueToken{};
 int QueueCalls{}, PickupCalls{}, LookupCalls{}, ItemCalls{};
 std::uint32_t ItemRange{};
-bool Items(void*, std::uint32_t range) noexcept { ++ItemCalls; ItemRange = range; return true; }
+std::uint64_t ItemPendingUntil{}, TestNow{};
+bool ItemDiscover{};
+std::uint64_t Items(void*, std::uint32_t range, std::uint64_t, bool discover) noexcept { ++ItemCalls; ItemRange = range; ItemDiscover = discover; return ItemPendingUntil; }
 bool AcceptPickup{true};
 bool MakeGoldProgress{true}, WalletReadable{true}, FaultPickup{};
 std::int32_t CarriedGold{100}, PickupAmount{1};
@@ -222,6 +224,23 @@ int main() {
     CHECK(PickupCalls == beforeExtended + 1 && ItemRange == 9999);
     Gold.distance = 10000; ResetGoldRetries(); Scan(&Player);
     CHECK(PickupCalls == beforeExtended + 1);
+    // A long item-only continuation must not prolong gold pickup or discover new loot.
+    Reimagined::PickupTiming::Clock = +[]() noexcept -> std::uint64_t { return TestNow; };
+    TestNow = 10000; ItemPendingUntil = 20001; Gold.distance = 1; CarriedGold = 0;
+    Settings.followUpWindowMs = 2000; Settings.followUpIntervalMs = 1000;
+    FollowUps.Reset(4, true); ResetGoldRetries(); ScheduleFollowUp(&World, &Player);
+    FollowUpTickAt(Context, QueueToken, 11000); CHECK(ItemDiscover);
+    const auto goldAtWindowEnd = PickupCalls, itemsAtWindowEnd = ItemCalls;
+    auto unchanged = Settings; Apply(unchanged); // Saving preserves the original deadline.
+    FollowUpTickAt(Context, QueueToken, 12000);
+    CHECK(!ItemDiscover && ItemCalls == itemsAtWindowEnd + 1 && PickupCalls == goldAtWindowEnd);
+    FollowUpTickAt(Context, QueueToken, 19000);
+    CHECK(!ItemDiscover && PickupCalls == goldAtWindowEnd);
+    ItemPendingUntil = 0; FollowUpTickAt(Context, QueueToken, 20000);
+    CHECK(PickupCalls == goldAtWindowEnd);
+    FollowUpTickAt(Context, QueueToken, 21000);
+    CHECK(!FollowUps.IsCurrent(static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(QueueToken))));
+    Reimagined::PickupTiming::Clock = Reimagined::PickupTiming::SystemNow;
     Context = nullptr;
     std::cout << "Actual scheduler/collector, full/over-cap wallets, refused/zero-progress retries, changing pile IDs, spending/cap changes, item bridge and session/player isolation; failures: " << failures << '\n';
     return failures ? 1 : 0;

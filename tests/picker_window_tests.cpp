@@ -119,7 +119,18 @@ int main(int argc, char** argv) {
     CHECK(AwaitCount(list, 6000));
     CHECK(AwaitText(hwnd, L"Select an item")); // Async refresh finished its text updates.
     CHECK(GetWindowLongPtrW(GetDlgItem(hwnd, 220), GWL_STYLE) & ES_NUMBER);
+    const auto delayControl = GetDlgItem(hwnd, 222);
+    CHECK(delayControl && (GetWindowLongPtrW(delayControl, GWL_STYLE) & ES_NUMBER));
+    SetWindowTextW(delayControl, L"10000"); CHECK(Last().kind == WindowActionKind::Delay && Last().value == 10000);
+    SetWindowTextW(delayControl, L"10001"); CHECK(!IsWindowEnabled(GetDlgItem(hwnd, 104)));
+    CHECK(AwaitText(hwnd, L"Pickup delay must be a whole number from 0 to 10000 ms."));
+    SetWindowTextW(delayControl, L"0"); CHECK(Last().kind == WindowActionKind::Delay && Last().value == 0);
     CheckInitialControls(hwnd); CheckCursor(hwnd);
+    SetWindowPos(hwnd, nullptr, 0, 0, 760, 640, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    RECT delayRect{}, saveRect{};
+    GetWindowRect(delayControl, &delayRect); GetWindowRect(GetDlgItem(hwnd, 104), &saveRect);
+    CHECK(delayRect.bottom < saveRect.top); // General's new field fits at minimum window size.
+    SetWindowPos(hwnd, nullptr, 0, 0, 820, 660, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     // A status/tab-only update must retain the displayed catalog and scroll.
     CHECK(SendMessageW(list, LVM_ENSUREVISIBLE, 5999, FALSE));
     const auto top = SendMessageW(list, LVM_GETTOPINDEX, 0, 0);

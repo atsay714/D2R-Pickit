@@ -101,7 +101,7 @@ inline void SetToggle(Config& config, std::size_t index, bool value) {
     else if (index == 13) config.teleportItems = value;
 }
 inline auto SameSettings(const Config& a, const Config& b) -> bool {
-    return a.potionRouting == b.potionRouting && SameSelection(a, b) && a.enabled == b.enabled && a.vanilla == b.vanilla && a.reimagined == b.reimagined
+    return a.pickupDelayMs == b.pickupDelayMs && a.potionRouting == b.potionRouting && SameSelection(a, b) && a.enabled == b.enabled && a.vanilla == b.vanilla && a.reimagined == b.reimagined
         && a.walkingEnabled == b.walkingEnabled && a.teleportEnabled == b.teleportEnabled && a.teleportGold == b.teleportGold
         && a.teleportItems == b.teleportItems && a.walkingRange == b.walkingRange && a.teleportRange == b.teleportRange;
 }
@@ -204,6 +204,7 @@ inline auto SaveSettings(std::string text, const Config& expected, const Config&
     if (!SameSettings(current, expected)) { error = "Settings changed outside this panel. Close and reopen before saving."; return false; }
     if (!SaveSelection(std::move(text), expected, draft, text, error)) return false;
     auto patch = [&](std::string_view section, std::string_view key, std::string_view value) { PatchScalar(text, section, key, value); };
+    if (current.pickupDelayMs != draft.pickupDelayMs) patch({}, "pickup_delay_ms", std::to_string(draft.pickupDelayMs));
     if (current.enabled != draft.enabled) patch({}, "enabled", draft.enabled ? "true" : "false");
     for (std::size_t i = 0; i < draft.vanilla.size(); ++i)
         if (current.vanilla[i] != draft.vanilla[i]) patch("vanilla", VanillaGroups[i], draft.vanilla[i] ? "true" : "false");

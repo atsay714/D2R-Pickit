@@ -191,7 +191,12 @@ int main() {
     Send("Close"); command.callback(nullptr, nullptr, command.userData); Drain();
     Send("Options");
     CHECK(labels[ids["Item0"]].find("Enable item pickup: On") != std::string::npos);
+    Send("Next"); Send("Next");
+    CHECK(labels[ids["Item0"]].find("Pickup delay (ms): 0") != std::string::npos);
+    Send("Choice0"); CHECK(labels[ids["Item0"]].find("Pickup delay (ms): 100") != std::string::npos);
+    Send("Previous"); Send("Previous");
     Send("Choice0"); Send("Choice2"); Send("Save");
+    CHECK(live.pickupDelayMs == 100);
     CHECK(!live.enabled && !live.vanilla[1] && writes == 3 && commits == 2);
     // Reopen while Pickit is off. The settings provider remains independent.
     Send("Close"); command.callback(nullptr, nullptr, command.userData); Drain();
@@ -253,12 +258,15 @@ int main() {
     IhtFixture::Open(); Drain();
     const auto fallbackWindow = SettingsWindow(); CHECK(fallbackWindow); FlushWindow(fallbackWindow);
     CHECK(IsWindowVisible(fallbackWindow));
+    SetWindowTextW(GetDlgItem(fallbackWindow, 222), L"10000"); Drain(); FlushWindow(fallbackWindow);
     SetWindowTextW(GetDlgItem(fallbackWindow, 220), L"123"); Drain(); FlushWindow(fallbackWindow);
     CHECK(IsWindowEnabled(GetDlgItem(fallbackWindow, 104))); // Unsaved radius draft.
     const auto beforeGearWrites = writes, beforeGearCommits = commits;
     IhtFixture::Open(); IhtFixture::Open(); Drain(); FlushWindow(fallbackWindow);
     wchar_t draftRadius[16]{}; GetWindowTextW(GetDlgItem(fallbackWindow, 220), draftRadius, 16);
     CHECK(SettingsWindow() == fallbackWindow && IsWindowVisible(fallbackWindow) && std::wstring_view(draftRadius) == L"123");
+    wchar_t draftDelay[16]{}; GetWindowTextW(GetDlgItem(fallbackWindow, 222), draftDelay, 16);
+    CHECK(std::wstring_view(draftDelay) == L"10000");
     CHECK(IsWindowEnabled(GetDlgItem(fallbackWindow, 104)) && writes == beforeGearWrites && commits == beforeGearCommits);
     SendMessageW(fallbackWindow, WM_CLOSE, 0, 0); Drain(); FlushWindow(fallbackWindow);
     CHECK(!IsWindowVisible(fallbackWindow)); IhtFixture::Open(); Drain(); FlushWindow(fallbackWindow);

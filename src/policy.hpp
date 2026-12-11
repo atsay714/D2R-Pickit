@@ -28,7 +28,7 @@ struct Config {
     bool interactConfigured{};
     bool walkingEnabled{true}, teleportEnabled{true}, teleportGold{true}, teleportItems{true};
     bool diagnosticsEnabled{true};
-    std::uint32_t walkingRange{4}, teleportRange{4}, intervalMs{100}, windowMs{2000};
+    std::uint32_t pickupDelayMs{}, walkingRange{4}, teleportRange{4}, intervalMs{100}, windowMs{2000};
     std::array<bool, VanillaGroups.size()> vanilla{true, true};
     std::array<bool, ReimaginedGroups.size()> reimagined{true, true, true};
     // Sorted and deduplicated once when the config is parsed.
@@ -92,7 +92,7 @@ inline auto ParseConfig(std::string_view input, Config& output, std::string& err
     std::string interactText;
     std::array<bool, VanillaGroups.size()> vanillaSeen{};
     std::array<bool, ReimaginedGroups.size()> reimaginedSeen{};
-    bool enabledSeen{}, validationSeen{}, includeSeen{}, excludeSeen{};
+    bool enabledSeen{}, validationSeen{}, delaySeen{}, includeSeen{}, excludeSeen{};
     std::array<bool, 2> walkingSeen{};
     std::array<bool, 7> teleportSeen{};
     std::size_t lineNumber{};
@@ -190,6 +190,12 @@ inline auto ParseConfig(std::string_view input, Config& output, std::string& err
             if (!ParseItemCodes(Trim(list), key == "include" ? parsed.includeCodes : parsed.excludeCodes))
                 return fail("expected an array of quoted item codes (1-4 lowercase letters/digits)");
             seen = true; continue;
+        }
+        if (section == Section::Root && key == "pickup_delay_ms") {
+            const auto [last, ec] = std::from_chars(value.data(), value.data() + value.size(), parsed.pickupDelayMs);
+            if (delaySeen || value.empty() || ec != std::errc{} || last != value.data() + value.size() || parsed.pickupDelayMs > 10000)
+                return fail("pickup_delay_ms must be an integer from 0..10000");
+            delaySeen = true; continue;
         }
         bool* seen{}; bool valid{};
         if (section == Section::Root) {

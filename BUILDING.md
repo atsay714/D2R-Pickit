@@ -32,6 +32,18 @@ The automated suites cover configuration/selection, DLL and bridge ABI, activati
 session subscriptions, collector behavior, and retry timing. Collector tests
 exercise the walking hook and both teleport bridge versions, including a
 refused nearest item followed by a different successful pickup.
+The pickup-delay fixture injects a monotonic clock into the real collector,
+hooks and both schedulers. It covers 0/10000 ms behavior and exact deadlines,
+repeated movement, both bridge versions, overlapping paths, standing beyond
+normal windows, late callbacks, live increase/decrease/zero, observed identity
+replacement, policy revalidation, unchanged retries, bounded-cache pressure,
+clock rollback/overflow, queue failures and stale callbacks after disable/session
+changes. Post-cast tests separately verify that item-only continuations do not
+extend gold's window. Config/save and both UI frontends cover delay validation,
+persistence, native presets and preservation of unsaved drafts. These are injected
+fixtures. The user confirmed the installed pickup delay works in their
+Reimagined setup on 2026-12-10; `inspection/pickup-delay.md` records the scope
+and distinguishes that report from instrumented timing qualification.
 The IHT suite exercises the optional blue-mode protocol with a fake provider:
 both load orders, one deferred registration, older loaders without the service,
 malformed tables, refused registration, retry-listener cleanup and provider-lease

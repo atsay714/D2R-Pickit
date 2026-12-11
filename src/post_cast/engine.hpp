@@ -4,6 +4,7 @@
 #include <D2RLPlugin/api.h>
 #include <Windows.h>
 #include "policy.hpp"
+#include "../pickup_clock.hpp"
 #include "follow_up.hpp"
 #include "gold_retry.hpp"
 #include <RuffnecKk/native_stat_compat.hpp>
@@ -27,7 +28,7 @@ namespace {
 using RuffnecKk::AutoPickup::FollowUpWindow;
 using RuffnecKk::AutoPickup::AcceptPickupEntry;
 std::recursive_mutex SettingsMutex;
-using ItemScanFn = bool(*)(void*, std::uint32_t) noexcept;
+using ItemScanFn = std::uint64_t(*)(void*, std::uint32_t, std::uint64_t, bool) noexcept;
 ItemScanFn ItemScan{};
 const D2RL::PluginContext* Context{};
 std::uint8_t* Base{};
@@ -105,7 +106,7 @@ void ResetGoldRetries() noexcept {
     GoldRetries.Reset();
 }
 
-void ScanGold(void* player, std::uint64_t now = GetTickCount64()) noexcept {
+void ScanGold(void* player, std::uint64_t now = PickupTiming::Now()) noexcept {
     if (!Settings.gold || !player) return;
     __try {
         if (UnitType(player) != 0) return;
@@ -166,14 +167,15 @@ void ScanGold(void* player, std::uint64_t now = GetTickCount64()) noexcept {
     }
 }
 
-void ScanItemPlugin(void* player) noexcept {
-    if (Settings.includeItemPlugin && player && ItemScan && ItemScan(player, Settings.pickupRange))
-        Metrics.bridgeScans.fetch_add(1, std::memory_order_relaxed);
+auto ScanItemPlugin(void* player, std::uint64_t now, bool discover) noexcept -> std::uint64_t {
+    if (!Settings.includeItemPlugin || !player || !ItemScan) return 0;
+    Metrics.bridgeScans.fetch_add(1, std::memory_order_relaxed);
+    return ItemScan(player, Settings.pickupRange, now, discover);
 }
-void Scan(void* player, bool = false) noexcept {
-    if (!Settings.enabled || Settings.validateOnly) return;
-    ScanGold(player);
-    ScanItemPlugin(player);
+auto Scan(void* player, bool discover = true, std::uint64_t now = PickupTiming::Now()) noexcept -> std::uint64_t {
+    if (!Settings.enabled || Settings.validateOnly) return 0;
+    if (discover) ScanGold(player, now); // Pending item tails never extend gold's window.
+    return ScanItemPlugin(player, now, discover);
 }
 
 #include "scheduler.inc"
@@ -305,7 +307,7 @@ auto Start(const D2RL::PluginContext* context, Config config, ItemScanFn scan, b
 void Apply(Config config) noexcept {
     std::lock_guard lock(SettingsMutex);
     Settings = config;
-    { std::lock_guard followLock(FollowUpMutex); FollowUps.Cancel(); }
+    if (!Settings.enabled || !Settings.followUpEnabled || Settings.validateOnly) { std::lock_guard followLock(FollowUpMutex); FollowUps.Cancel(); }
     ResetGoldRetries();
 }
 void Stop() noexcept {

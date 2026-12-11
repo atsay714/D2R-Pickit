@@ -36,7 +36,7 @@ void ScheduleFollowUp(void* game, void* player) noexcept {
         std::lock_guard lock(FollowUpMutex);
         active = FollowUps.IsActive();
         ticket = FollowUps.Arm(reinterpret_cast<std::uintptr_t>(game), id,
-            GetTickCount64(), Settings.followUpIntervalMs, Settings.followUpWindowMs);
+            PickupTiming::Now(), Settings.followUpIntervalMs, Settings.followUpWindowMs);
     }
     if (!active && ShouldLogDiagnostic()) Context->LogWarn("TeleportPickup: cast received before a live session event; landing scan not armed.");
     if (ticket) {
@@ -51,24 +51,32 @@ auto FindPlayer(void* game, std::uint32_t id) noexcept -> void* {
     return player && UnitType(player) == 0 && UnitId(player) == id ? player : nullptr;
 }
 
-void RunFollowUpScans(const FollowUpWindow::PollResult& batch) noexcept {
+void SetPendingItems(std::uint64_t ticket, std::uint32_t player, std::uint64_t pending) noexcept {
+    std::lock_guard lock(FollowUpMutex);
+    FollowUps.SetPending(ticket, player, pending);
+}
+
+void RunFollowUpScans(const FollowUpWindow::PollResult& batch, std::uint64_t ticket, std::uint64_t now) noexcept {
     // Game pointers are kept only in session-bound SDK work. Player pointers
     // are resolved anew for every scan, after teleport has had time to finish.
     __try {
         for (std::size_t i = 0; i < batch.count; ++i) {
+            SetPendingItems(ticket, batch.players[i], 0);
             if (void* player = FindPlayer(reinterpret_cast<void*>(batch.game), batch.players[i])) {
                 Metrics.followUpScans.fetch_add(1, std::memory_order_relaxed);
-                Scan(player, false);
+                const auto pending = Scan(player, batch.discover[i], now);
+                SetPendingItems(ticket, batch.players[i], pending);
             } else {
                 TraceProgress("player lookup missed", Metrics.lookupMisses.fetch_add(1, std::memory_order_relaxed) + 1);
             }
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+        for (std::size_t i = 0; i < batch.count; ++i) SetPendingItems(ticket, batch.players[i], 0);
         if (ShouldLogDiagnostic()) Context->LogWarn("TeleportPickup: follow-up scan skipped after a native exception.");
     }
 }
 
-void __cdecl FollowUpTick(const D2RL::PluginContext* context, void* userData) noexcept {
+void FollowUpTickAt(const D2RL::PluginContext* context, void* userData, std::uint64_t now) noexcept {
     std::lock_guard settingsLock(SettingsMutex);
     if (context != Context || !Settings.enabled || !Settings.followUpEnabled) return;
     TraceProgress("game update callback received", Metrics.ticks.fetch_add(1, std::memory_order_relaxed) + 1);
@@ -76,15 +84,19 @@ void __cdecl FollowUpTick(const D2RL::PluginContext* context, void* userData) no
     FollowUpWindow::PollResult batch{};
     {
         std::lock_guard lock(FollowUpMutex);
-        batch = FollowUps.Poll(ticket, GetTickCount64(), Settings.followUpIntervalMs);
+        batch = FollowUps.Poll(ticket, now, Settings.followUpIntervalMs);
     }
     if (!batch.again) return;
-    if (batch.count) RunFollowUpScans(batch);
+    if (batch.count) RunFollowUpScans(batch, ticket, now);
     {
         std::lock_guard lock(FollowUpMutex);
         if (!FollowUps.IsCurrent(ticket)) return;
     }
     QueueFollowUpOrRetire(ticket);
+}
+
+void __cdecl FollowUpTick(const D2RL::PluginContext* context, void* userData) noexcept {
+    FollowUpTickAt(context, userData, PickupTiming::Now());
 }
 
 void __cdecl OnSessionEvent(const D2RL::PluginContext*, const D2RL::Lifecycle::GameplayEvent* event, void*) noexcept {

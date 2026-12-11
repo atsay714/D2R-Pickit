@@ -14,6 +14,10 @@ int main(int argc, char** argv) {
     const std::string text{std::istreambuf_iterator<char>(input), {}};
     Config c; std::string error;
     CHECK(ParseConfig(text, c, error) && c.enabled && !c.validateOnly);
+    CHECK(c.pickupDelayMs == 0);
+    CHECK(ParseConfig("pickup_delay_ms = 10000", c, error) && c.pickupDelayMs == 10000);
+    for (const auto bad : {"pickup_delay_ms=-1", "pickup_delay_ms=10001", "pickup_delay_ms=1.5", "pickup_delay_ms=true", "pickup_delay_ms=", "pickup_delay_ms=0\npickup_delay_ms=1"}) CHECK(!ParseConfig(bad, c, error));
+    CHECK(ParseConfig(text, c, error));
     CHECK(c.includeCodes.empty() && c.excludeCodes.empty());
     CHECK(c.walkingRange == 4 && c.teleportRange == 4 && c.walkingEnabled && c.teleportEnabled && c.teleportGold && c.teleportItems);
     CHECK(ParseConfig("[walking]\nenabled=false\npickup_range=20\n[teleport]\npickup_range=1\ngold=false\nitems=false\n", c, error));

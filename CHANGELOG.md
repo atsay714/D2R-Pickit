@@ -2,6 +2,14 @@
 
 ## 0.13.1 — Unreleased
 
+- Add shared item pickup delay (`pickup_delay_ms`, 0-10000 ms; default 0),
+  editable in General settings and applied live. Walking, built-in post-cast
+  and both item-scan bridges share first-observation timers. Repeated actions
+  cannot bypass/reset them. Item-only continuations finish pending loot after
+  normal scan windows; gold timing and request retry cooldowns stay separate.
+  Add deterministic boundary, overlapping-path, long-delay, live-edit,
+  disappearance/replacement, bounded-cache, queue and lifecycle tests.
+  User-confirmed live operation on Reimagined; see `inspection/pickup-delay.md`.
 - Add optional I Hate TOMLs blue-mode integration: its gear opens Pickit's own
   settings window without replacing an existing unsaved draft. Retain the
   ABI-3 SDK and older-loader support with a checked communication-service
