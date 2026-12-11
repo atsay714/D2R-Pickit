@@ -4,6 +4,7 @@
 #include "picker_catalog.hpp"
 #include "picker_window.hpp"
 #include "rules_files.hpp"
+#include "i_hate_tomls_client.h"
 #include <array>
 #include <deque>
 #include <mutex>
@@ -49,6 +50,7 @@ private:
     std::array<std::uint32_t, PageSize> visible{};
     std::string status;
     Window window;
+    PluginMenu::Connection menu;
     bool windowMode{};
     Reimagined::InteractSettings::Editor interact;
     bool interactTab{};
@@ -428,6 +430,17 @@ private:
     static void __cdecl ToggleUi(const D2RL::PluginContext*, void* data) noexcept {
         try { static_cast<Interface*>(data)->Open(); } catch (...) {}
     }
+    static void __cdecl OpenUi(const D2RL::PluginContext*, void* data) noexcept {
+        auto* self = static_cast<Interface*>(data);
+        try {
+            if (!self->context || (!self->windowMode && !self->panel)) return;
+            if (!self->IsOpen()) self->Open();
+            else if (self->windowMode) (void)self->window.Open(); // Focus without replacing the draft.
+        } catch (...) {}
+    }
+    static void __cdecl OpenFromMenu(void* data) noexcept {
+        (void)static_cast<Interface*>(data)->RequestOpen();
+    }
     static void __cdecl CloseUi(const D2RL::PluginContext*, void* data) noexcept {
         try { static_cast<Interface*>(data)->Close(); } catch (...) {}
     }
@@ -510,6 +523,12 @@ private:
         return Action::Consume;
     }
 public:
+    // Open-only entry point for external callers. All draft/panel work stays on
+    // Pickit's UI queue; Ctrl+P and the console retain their toggle behavior.
+    auto RequestOpen() noexcept -> bool {
+        return context && threads && (windowMode || panel)
+            && threads->runOnUiThread(context, OpenUi, this) == D2RL::Threads::Result::Success;
+    }
     auto Start(const D2RL::PluginContext* ctx, SnapshotFn read, CommitFn apply, bool standalone = false, bool preferNative = false, const Reimagined::InteractSettings::Api* interactApi = nullptr) -> bool {
         interact.Bind(interactApi);
         context = ctx; snapshot = read; commit = apply; delegated = standalone;
@@ -572,9 +591,11 @@ public:
         if (!context->RegisterConsoleCommand(command) && !action) { Stop(); return false; }
         context->LogInfo(windowMode ? "AutoPickupAnything: scrollable Win32 item picker ready (Ctrl+P)."
             : "AutoPickupAnything: native item picker ready (Ctrl+P).");
+        (void)menu.StartInterface(context, OpenFromMenu, this);
         return true;
     }
     void Stop() noexcept {
+        menu.Stop();
         window.Stop();
         if (context) {
             if (action && input) input->unregisterAction(context, action);

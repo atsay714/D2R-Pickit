@@ -211,6 +211,19 @@ the full default config above. Restart the game after editing.
 
 Press **Ctrl+P**, rebind **Auto Pickup Settings** in D2R's Controls menu, or run
 `auto-pickup-settings` in the loader console. Search by item name or exact code.
+With the optional **I Hate TOMLs** plugin installed, Pickit also appears with a
+blue **own window** gem. Its gear button opens the same settings window; opening
+it again keeps your unsaved draft. IHT is not required or bundled, and loaders
+without its communication service retain the existing hotkey and console UI.
+Pickit continues to save through its own `auto-pickup-anything.toml`.
+
+IHT's blue-mode API currently cannot specify Pickit's Hub slug
+(`auto-pickup-anything`), so its update lookup for the display name **D2R Pickit**
+remains an upstream follow-up. IHT also restores its own backed-up config values
+at startup: while using it, edit settings in the game or follow its
+[config-copy instructions](https://github.com/wild-healer/D2R-Tools/blob/main/plugins/i-hate-tomls/README.md#config-copies)
+when editing TOML manually.
+
 A resizable Windows overlay opens over the game with a scrollable **Item picker**
 list. Every row has a checkbox: checked means pick up, unchecked means leave it.
 Clicking a checkbox creates an explicit Include/Exclude override; the policy

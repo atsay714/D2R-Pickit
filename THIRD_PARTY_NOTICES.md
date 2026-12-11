@@ -12,6 +12,10 @@ Project author and maintainer: [atsay714](https://github.com/atsay714).
 | RuffnecKk MapSense paired object-interaction contract validator | 2026 RuffnecKk and contributors | MIT | third_party/RuffnecKkObjectContract/LICENSE and SOURCE.json; included as a plugin-prefixed dependency license |
 
 See [UPSTREAM.md](UPSTREAM.md) for exact source commits and adaptation details.
+The optional I Hate TOMLs client follows wild-healer's published blue-mode
+header protocol, whose header and integration guide explicitly permit copying
+into plugin sources. UPSTREAM.md records that permission, the reference commit
+and the authored SDK compatibility adapter. No IHT plugin binary or art is bundled.
 The project author field identifies the current maintainer; it does not replace
 the original copyright notices on included code.
 

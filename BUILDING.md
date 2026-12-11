@@ -32,6 +32,19 @@ The automated suites cover configuration/selection, DLL and bridge ABI, activati
 session subscriptions, collector behavior, and retry timing. Collector tests
 exercise the walking hook and both teleport bridge versions, including a
 refused nearest item followed by a different successful pickup.
+The IHT suite exercises the optional blue-mode protocol with a fake provider:
+both load orders, one deferred registration, older loaders without the service,
+malformed tables, refused registration, retry-listener cleanup and provider-lease
+release after unregister. Picker UI tests exercise the actual gear callback,
+UI-queue failure, repeated opens with an unsaved draft, close/reopen, pending
+opens during teardown, failed UI startup and ordinary hotkey/console operation
+after IHT is removed. Both the native fallback and real Win32 controls are covered.
+These fixtures do not launch IHT or D2R. `inspection/iht-blue-mode.md` records
+live blue-gem/gear checks in both load orders on 1.3.1-beta and 1.4.1-beta,
+plus draft preservation with IHT first on each. Shutdown is clean on 1.4.1;
+1.3.1 exits with stats/object-pool assertions reproduced in a zero-plugin
+control. IHT removed still needs live qualification. The Hub-slug override
+awaits upstream support.
 Picker suites also cover mod item identities, semantic table-column witnesses,
 large catalogs, preservation of manual config edits, failed writes, paging,
 unsaved drafts and partial UI registration cleanup. These fixtures validate

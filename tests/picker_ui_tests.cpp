@@ -1,6 +1,7 @@
 #include "loader_fixture.hpp"
 #include "../src/auto_interact/settings.hpp"
 #include "picker_ui.hpp"
+#include "iht_fixture.hpp"
 #include <iostream>
 #include <fstream>
 #include <map>
@@ -12,7 +13,7 @@ int failures{};
 #define CHECK(x) do { if (!(x)) { std::cerr << "Failed line " << __LINE__ << ": " #x "\n"; ++failures; } } while (false)
 Config live;
 std::string search, saved, layoutText;
-bool open{}, failWrite{}, failBind{}, failPanel{};
+bool open{}, failWrite{}, failBind{}, failPanel{}, failQueue{};
 unsigned writes{}, commits{}, unregistered{};
 std::map<std::string, WidgetHandle> ids;
 std::map<WidgetHandle, std::string> labels;
@@ -29,6 +30,7 @@ auto Snapshot() -> Config { return live; }
 void Commit(Config config) { live = std::move(config); ++commits; }
 void Drain() { while (!queued.empty()) { auto pending = std::move(queued); queued.clear(); for (auto [callback, data] : pending) callback(ctx, data); } }
 auto __cdecl Queue(const D2RL::PluginContext*, D2RL::Threads::Callback callback, void* data) noexcept -> D2RL::Threads::Result {
+    if (failQueue) return D2RL::Threads::Result::Busy;
     queued.emplace_back(callback, data); return D2RL::Threads::Result::Success;
 }
 auto __cdecl FindPanel(const D2RL::PluginContext*, const char*, WidgetHandle* out) noexcept -> WidgetResult { *out = 100; return WidgetResult::Success; }
@@ -97,7 +99,8 @@ D2RL::DataTableServiceV1 tables{};
 D2RL::ThreadServiceV1 threads{};
 D2RL::LocalizationServiceV1 localization{};
 D2RL::InputServiceV1 input{};
-auto __cdecl Query(const D2RL::PluginContext*, D2RL::ServiceId id, std::uint32_t, const void** out) noexcept -> D2RL::ServiceQueryResult {
+auto __cdecl Query(const D2RL::PluginContext*, D2RL::ServiceId id, std::uint32_t version, const void** out) noexcept -> D2RL::ServiceQueryResult {
+    if (static_cast<std::uint32_t>(id) == 21) return IhtFixture::Query(version, out);
     switch (id) {
         case D2RL::ServiceId::Widget: *out = &widgets; break;
         case D2RL::ServiceId::Panel: *out = &panels; break;
@@ -122,6 +125,18 @@ void FlushWindow(HWND window) {
     const auto acknowledged = WaitForSingleObject(event, 3000) == WAIT_OBJECT_0;
     CHECK(acknowledged); if (acknowledged) CloseHandle(event);
 }
+auto SettingsWindow() -> HWND {
+    HWND settings{};
+    // Never target another process's real settings window.
+    EnumWindows([](HWND window, LPARAM output) -> BOOL {
+        DWORD process{}; GetWindowThreadProcessId(window, &process);
+        if (process != GetCurrentProcessId()) return TRUE;
+        wchar_t name[128]{}; GetClassNameW(window, name, 128);
+        if (std::wstring_view(name) != L"AutoPickupAnything.ItemPicker.v1") return TRUE;
+        *reinterpret_cast<HWND*>(output) = window; return FALSE;
+    }, reinterpret_cast<LPARAM>(&settings));
+    return settings;
+}
 }
 namespace S=Reimagined::InteractSettings;
 auto ReadInteract(S::Values* out) noexcept -> S::Result { Config c;std::string error;if(!ParseConfig(LoaderFixture::ConfigText,c,error))return S::Result::Unavailable;*out=AutoInteract::ValuesFor(c.interact);return S::Result::Success; }
@@ -133,7 +148,10 @@ auto SaveInteract(const S::Values* expected,const S::Values* draft,char* error,s
 }
 const S::Api interactApi{sizeof(S::Api),S::Version,ReadInteract,SaveInteract};
 int main() {
+    IhtFixture::Reset();
+    IhtFixture::communicationAvailable = IhtFixture::providerAvailable = true;
     ctx = LoaderFixture::Setup("[item_codes]\ninclude=[]\nexclude=[]\n[d2rl]\nmatch=[]\n", true);
+    LoaderFixture::Context.pluginId = "auto-pickup-anything";
     LoaderFixture::Context.activeMod = "ExampleMod";
     LoaderFixture::Api.queryService = Query; LoaderFixture::Api.writeConfig = Write; LoaderFixture::Api.registerConsoleCommand = RegisterCommand;
     widgets.base.serviceSize = sizeof(widgets); widgets.base.serviceVersion = 1; widgets.base.findPanel = FindPanel; widgets.base.findWidget = FindWidget;
@@ -151,7 +169,9 @@ int main() {
     CHECK(layoutText.find("InputTextBoxWidget") != std::string::npos);
     D2RL::Lifecycle::DataTablesLoadedEvent loaded{sizeof(loaded), 0, 2};
     dataListener.callback(ctx, &loaded, dataListener.userData); Drain();
-    CHECK(command.callback(nullptr, nullptr, command.userData) == D2RL::ConsoleCommandResult::Handled); Drain(); CHECK(open);
+    CHECK(IhtFixture::registrations == 1 && IhtFixture::client.open);
+    failQueue = true; CHECK(!picker.RequestOpen() && !open && queued.empty()); failQueue = false;
+    IhtFixture::Open(); CHECK(!open && queued.size() == 1); Drain(); CHECK(open);
     CHECK(labels[ids["Source"]].find("ExampleMod") != std::string::npos);
     CHECK(labels[ids["Page"]].find("Page 1 / 3") != std::string::npos);
     Send("Next"); CHECK(labels[ids["Page"]].find("Page 2 / 3") != std::string::npos);
@@ -159,6 +179,9 @@ int main() {
     CHECK(labels[ids["Page"]].find("1 matching") != std::string::npos);
     Send("Choice8"); CHECK(!enabled[ids["Save"]]); // reject a row outside the bounded viewport
     Send("Choice0"); CHECK(enabled[ids["Save"]]);
+    const auto draftLabel = labels[ids["Item0"]];
+    IhtFixture::Open(); IhtFixture::Open(); Drain();
+    CHECK(open && enabled[ids["Save"]] && labels[ids["Item0"]] == draftLabel && writes == 0 && commits == 0);
     failWrite = true; Send("Save"); CHECK(writes == 1 && commits == 0 && live.includeCodes.empty());
     failWrite = false; Send("Save"); CHECK(writes == 2 && commits == 1 && live.includeCodes == std::vector{PackItemCode("gmo")});
     Send("Choice0"); Send("Close"); CHECK(!open && commits == 1); // unsaved changes are discarded
@@ -221,11 +244,29 @@ int main() {
     CHECK(labels[ids["Status"]].find("Imported") != std::string::npos);
     std::filesystem::remove_all(folder);
     LoaderFixture::Context.pluginConfigPath = nullptr;
-    picker.Stop(); CHECK(!open && unregistered == 4);
+    CHECK(picker.RequestOpen()); // Queued open is harmless if teardown wins.
+    picker.Stop(); Drain(); CHECK(!open && unregistered == 4 && !picker.RequestOpen());
+    CHECK(IhtFixture::cleanup == "UR" && !IhtFixture::client.open);
     failPanel = true;
     CHECK(picker.Start(ctx, Snapshot, Commit, false, true, &interactApi)); CHECK(unregistered == 5); // resource cleanup, then Win32 fallback
     CHECK(registeredActions == 2 && binding.callback && binding.userData == &picker);
-    picker.Stop(); CHECK(removedActions == 2);
+    IhtFixture::Open(); Drain();
+    const auto fallbackWindow = SettingsWindow(); CHECK(fallbackWindow); FlushWindow(fallbackWindow);
+    CHECK(IsWindowVisible(fallbackWindow));
+    SetWindowTextW(GetDlgItem(fallbackWindow, 220), L"123"); Drain(); FlushWindow(fallbackWindow);
+    CHECK(IsWindowEnabled(GetDlgItem(fallbackWindow, 104))); // Unsaved radius draft.
+    const auto beforeGearWrites = writes, beforeGearCommits = commits;
+    IhtFixture::Open(); IhtFixture::Open(); Drain(); FlushWindow(fallbackWindow);
+    wchar_t draftRadius[16]{}; GetWindowTextW(GetDlgItem(fallbackWindow, 220), draftRadius, 16);
+    CHECK(SettingsWindow() == fallbackWindow && IsWindowVisible(fallbackWindow) && std::wstring_view(draftRadius) == L"123");
+    CHECK(IsWindowEnabled(GetDlgItem(fallbackWindow, 104)) && writes == beforeGearWrites && commits == beforeGearCommits);
+    SendMessageW(fallbackWindow, WM_CLOSE, 0, 0); Drain(); FlushWindow(fallbackWindow);
+    CHECK(!IsWindowVisible(fallbackWindow)); IhtFixture::Open(); Drain(); FlushWindow(fallbackWindow);
+    GetWindowTextW(GetDlgItem(fallbackWindow, 220), draftRadius, 16);
+    CHECK(IsWindowVisible(fallbackWindow) && std::wstring_view(draftRadius) == std::to_wstring(live.walkingRange));
+    CHECK(picker.RequestOpen()); picker.Stop(); Drain(); CHECK(removedActions == 2 && !IsWindow(fallbackWindow));
+    CHECK(IhtFixture::cleanup == "URUR" && !IhtFixture::client.open);
+    IhtFixture::communicationAvailable = false; // IHT removed: ordinary hotkey/console operation remains available.
     failPanel = false; widgets.base.serviceSize = sizeof(D2RL::WidgetServiceV1);
     CHECK(picker.Start(ctx, Snapshot, Commit, false, true, &interactApi)); // installed 56-byte ABI registers hotkey through the Win32 frontend
     CHECK(registeredActions == 3 && command.callback && command.userData == &picker);
@@ -237,14 +278,7 @@ int main() {
     command.callback(nullptr, nullptr, command.userData); Drain();
     // A running game can have the same window class. Never send fixture
     // commands to another process's real settings window.
-    HWND settings{};
-    EnumWindows([](HWND window, LPARAM output) -> BOOL {
-        DWORD process{}; GetWindowThreadProcessId(window, &process);
-        if (process != GetCurrentProcessId()) return TRUE;
-        wchar_t name[128]{}; GetClassNameW(window, name, 128);
-        if (std::wstring_view(name) != L"AutoPickupAnything.ItemPicker.v1") return TRUE;
-        *reinterpret_cast<HWND*>(output) = window; return FALSE;
-    }, reinterpret_cast<LPARAM>(&settings));
+    const auto settings = SettingsWindow();
     CHECK(settings); FlushWindow(settings);
     const auto writesBeforeRace = writes, commitsBeforeRace = commits;
     command.callback(nullptr, nullptr, command.userData); // Delay this toggle on the loader UI queue.
@@ -259,6 +293,12 @@ int main() {
     widgets.base.serviceSize = sizeof(widgets); failBind = true;
     CHECK(picker.Start(ctx, Snapshot, Commit, false, true, &interactApi)); command.callback(nullptr, nullptr, command.userData); Drain(); CHECK(!open);
     picker.Stop();
+    IhtFixture::communicationAvailable = true;
+    const auto registrationsBeforeFailure = IhtFixture::registrations;
+    lifecycle.serviceSize = 8;
+    CHECK(!picker.Start(ctx, Snapshot, Commit) && !picker.RequestOpen());
+    CHECK(IhtFixture::registrations == registrationsBeforeFailure && !IhtFixture::client.open);
+    picker.Stop(); CHECK(!IhtFixture::malformedRequest);
     std::cout << "Picker UI lifecycle, mod table search, paging, draft discard, failed writes and external-edit conflicts; failures: " << failures << '\n';
     return failures ? 1 : 0;
 }
