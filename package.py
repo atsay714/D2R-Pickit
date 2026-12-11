@@ -122,7 +122,8 @@ def main():
         for file in (ROOT / folder).rglob('*'):
             if file.is_file() and '__pycache__' not in file.parts:
                 source[file.relative_to(ROOT).as_posix()] = file.read_bytes()
-    for name in ('auto-interact-native-contract.json', 'auto-interact-native-research.md', 'issue-8.md', 'auto-interact-141.md'):
+    for name in ('auto-interact-native-contract.json', 'auto-interact-native-research.md', 'issue-8.md', 'auto-interact-141.md',
+                 'iht-blue-mode.md', 'pickup-delay.md'):
         file = ROOT / 'inspection' / name
         if file.exists(): source['inspection/' + name] = file.read_bytes()
     for file in (ROOT / 'docs' / 'releases').glob('*.md'):

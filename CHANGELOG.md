@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.13.1 — Unreleased
+## 0.13.1 — 2026-12-10
 
 - Add shared item pickup delay (`pickup_delay_ms`, 0-10000 ms; default 0),
   editable in General settings and applied live. Walking, built-in post-cast
